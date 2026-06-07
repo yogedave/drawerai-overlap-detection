@@ -1,0 +1,1176 @@
+import csv
+import html
+import json
+import math
+from pathlib import Path
+
+import fitz
+from PIL import Image, ImageDraw
+import numpy as np
+
+
+PDF_PATH = Path("output/normalized/sample_normalized.pdf")
+ROOT = Path("output/text_crops_all_electrical_normalized")
+MANIFEST_JSON = ROOT / "text_crops_manifest.json"
+CANDIDATES_CSV = ROOT / "all_electrical_candidates.csv"
+GROUND_TRUTH_JSON = ROOT / "experiment_ground_truth_v2.json"
+
+OUT_JSON = ROOT / "vector_low_medium_high_experiment_v1_scores.json"
+OUT_CSV = ROOT / "vector_low_medium_high_experiment_v1_scores.csv"
+OUT_HTML = ROOT / "vector_low_medium_high_experiment_v1_review.html"
+OUT_DEBUG_DIR = ROOT / "vector_low_medium_high_experiment_v1_debug"
+
+LOW_INDICES = [6, 257, 293, 297, 384, 391, 430, 420, 90, 898, 965, 785]
+
+MEDIUM_INDICES = [110, 212, 799, 804, 820, 269, 390, 530, 775, 174, 847, 340, 331]
+
+HIGH_INDICES = [
+    24, 121, 213, 633, 657, 687, 771, 811, 324, 525, 536,
+    366, 135, 1063, 1008, 1005, 959, 821, 815, 812
+]
+
+TEST_INDICES = LOW_INDICES + MEDIUM_INDICES + HIGH_INDICES
+
+
+def clamp(v, lo=0.0, hi=100.0):
+    return max(lo, min(hi, float(v)))
+
+
+def n(v, default=0.0):
+    try:
+        return float(v)
+    except Exception:
+        return default
+
+
+def rect_area(r):
+    return max(0.0, r.width) * max(0.0, r.height)
+
+
+def intersection_area(a, b):
+    inter = a & b
+    if inter.is_empty:
+        return 0.0
+    return rect_area(inter)
+
+
+def expand_rect(r, pad_x, pad_y):
+    return fitz.Rect(r.x0 - pad_x, r.y0 - pad_y, r.x1 + pad_x, r.y1 + pad_y)
+
+
+def core_rect(text_rect, orientation):
+    w = text_rect.width
+    h = text_rect.height
+
+    if orientation == "vertical":
+        return fitz.Rect(
+            text_rect.x0 + w * 0.22,
+            text_rect.y0 + h * 0.03,
+            text_rect.x1 - w * 0.22,
+            text_rect.y1 - h * 0.03,
+        )
+
+    return fitz.Rect(
+        text_rect.x0 + w * 0.03,
+        text_rect.y0 + h * 0.25,
+        text_rect.x1 - w * 0.03,
+        text_rect.y1 - h * 0.25,
+    )
+
+
+def medium_contact_rect(text_rect, orientation):
+    """
+    Medium contact zone.
+
+    Larger than strict blue core, smaller than orange nearby zone.
+    Used only for Medium detection, not High.
+    """
+    w = text_rect.width
+    h = text_rect.height
+
+    if orientation == "vertical":
+        return fitz.Rect(
+            text_rect.x0 - w * 0.20,
+            text_rect.y0 - h * 0.08,
+            text_rect.x1 + w * 0.20,
+            text_rect.y1 + h * 0.08,
+        )
+
+    return fitz.Rect(
+        text_rect.x0 - w * 0.08,
+        text_rect.y0 - h * 0.35,
+        text_rect.x1 + w * 0.08,
+        text_rect.y1 + h * 0.35,
+    )
+
+
+def color_strength(color):
+    if not color:
+        return 0.0
+    try:
+        r, g, b = color[:3]
+        return max(r, g, b) - min(r, g, b)
+    except Exception:
+        return 0.0
+
+
+def is_colored(color):
+    return color_strength(color) >= 0.18
+
+
+def line_orientation(p1, p2):
+    dx = abs(p2.x - p1.x)
+    dy = abs(p2.y - p1.y)
+
+    if dx < 1e-6 and dy < 1e-6:
+        return "point"
+
+    if dy > dx * 2.5:
+        return "vertical"
+
+    if dx > dy * 2.5:
+        return "horizontal"
+
+    return "diagonal"
+
+
+def segment_length(p1, p2):
+    return math.hypot(p2.x - p1.x, p2.y - p1.y)
+
+
+def _point_inside_rect(p, rect):
+    return rect.x0 <= p.x <= rect.x1 and rect.y0 <= p.y <= rect.y1
+
+
+def _orientation(a, b, c):
+    # Cross-product orientation.
+    val = (b.y - a.y) * (c.x - b.x) - (b.x - a.x) * (c.y - b.y)
+    eps = 1e-9
+    if abs(val) < eps:
+        return 0
+    return 1 if val > 0 else 2
+
+
+def _on_segment(a, b, c):
+    return (
+        min(a.x, c.x) - 1e-9 <= b.x <= max(a.x, c.x) + 1e-9
+        and min(a.y, c.y) - 1e-9 <= b.y <= max(a.y, c.y) + 1e-9
+    )
+
+
+def _segments_intersect(p1, q1, p2, q2):
+    o1 = _orientation(p1, q1, p2)
+    o2 = _orientation(p1, q1, q2)
+    o3 = _orientation(p2, q2, p1)
+    o4 = _orientation(p2, q2, q1)
+
+    if o1 != o2 and o3 != o4:
+        return True
+
+    if o1 == 0 and _on_segment(p1, p2, q1):
+        return True
+    if o2 == 0 and _on_segment(p1, q2, q1):
+        return True
+    if o3 == 0 and _on_segment(p2, p1, q2):
+        return True
+    if o4 == 0 and _on_segment(p2, q1, q2):
+        return True
+
+    return False
+
+
+def segment_intersects_rect(p1, p2, rect):
+    """
+    Real segment-vs-rectangle intersection.
+
+    This replaces the old weak logic:
+        segment bbox intersects rect
+
+    Now a band is counted only when the actual line segment touches/crosses
+    the text core/contact rectangle.
+    """
+    # Quick reject by bbox first.
+    seg_rect = fitz.Rect(
+        min(p1.x, p2.x),
+        min(p1.y, p2.y),
+        max(p1.x, p2.x),
+        max(p1.y, p2.y),
+    )
+
+    if (seg_rect & rect).is_empty:
+        return False
+
+    # Endpoint inside rectangle.
+    if _point_inside_rect(p1, rect) or _point_inside_rect(p2, rect):
+        return True
+
+    # Check against rectangle edges.
+    r1 = fitz.Point(rect.x0, rect.y0)
+    r2 = fitz.Point(rect.x1, rect.y0)
+    r3 = fitz.Point(rect.x1, rect.y1)
+    r4 = fitz.Point(rect.x0, rect.y1)
+
+    edges = [(r1, r2), (r2, r3), (r3, r4), (r4, r1)]
+
+    for e1, e2 in edges:
+        if _segments_intersect(p1, p2, e1, e2):
+            return True
+
+    return False
+
+
+def extract_vector_objects(page):
+    objects = []
+
+    for d_idx, d in enumerate(page.get_drawings()):
+        stroke = d.get("color")
+        fill = d.get("fill")
+        width = float(d.get("width") or 0.5)
+        colored = is_colored(stroke) or is_colored(fill)
+        items = d.get("items") or []
+
+        for item in items:
+            op = item[0]
+
+            if op == "l" and len(item) >= 3:
+                p1 = fitz.Point(item[1])
+                p2 = fitz.Point(item[2])
+
+                seg_rect = fitz.Rect(
+                    min(p1.x, p2.x),
+                    min(p1.y, p2.y),
+                    max(p1.x, p2.x),
+                    max(p1.y, p2.y),
+                )
+
+                objects.append({
+                    "kind": "line",
+                    "drawing_index": d_idx,
+                    "rect": seg_rect,
+                    "p1": p1,
+                    "p2": p2,
+                    "width": width,
+                    "stroke": stroke,
+                    "fill": fill,
+                    "is_colored": colored,
+                    "orientation": line_orientation(p1, p2),
+                    "length": segment_length(p1, p2),
+                })
+
+            elif op == "re" and len(item) >= 2:
+                rr = fitz.Rect(item[1])
+                objects.append({
+                    "kind": "rect",
+                    "drawing_index": d_idx,
+                    "rect": rr,
+                    "width": width,
+                    "stroke": stroke,
+                    "fill": fill,
+                    "is_colored": colored,
+                    "is_filled": fill is not None,
+                    "orientation": "shape",
+                    "length": max(rr.width, rr.height),
+                })
+
+            elif op == "c" and len(item) >= 5:
+                # Cubic curve/path.
+                pts = [fitz.Point(p) for p in item[1:5]]
+                xs = [p.x for p in pts]
+                ys = [p.y for p in pts]
+                rr = fitz.Rect(min(xs), min(ys), max(xs), max(ys))
+                objects.append({
+                    "kind": "curve",
+                    "drawing_index": d_idx,
+                    "rect": rr,
+                    "width": width,
+                    "stroke": stroke,
+                    "fill": fill,
+                    "is_colored": colored,
+                    "is_filled": fill is not None,
+                    "orientation": "curve",
+                    "length": max(rr.width, rr.height),
+                })
+
+    return objects
+
+
+def cluster_crossing_bands(crossing_items, orientation, core):
+    """
+    Convert many tiny PDF line segments into unique visual crossing bands.
+
+    For horizontal text:
+      vertical/diagonal crossings are clustered by x-position.
+      horizontal crossings are clustered by y-position.
+
+    For vertical text:
+      horizontal/diagonal crossings are clustered by y-position.
+      vertical crossings are clustered by x-position.
+    """
+    if not crossing_items:
+        return []
+
+    bands = []
+
+    for item in crossing_items:
+        obj = item["obj"]
+        r = obj["rect"]
+        orient = obj["orientation"]
+
+        if orientation == "horizontal":
+            if orient in ["vertical", "diagonal"]:
+                key_axis = "x"
+                key = (max(r.x0, core.x0) + min(r.x1, core.x1)) / 2
+                tol = max(2.0, core.width * 0.025)
+            else:
+                key_axis = "y"
+                key = (max(r.y0, core.y0) + min(r.y1, core.y1)) / 2
+                tol = max(1.5, core.height * 0.18)
+        else:
+            if orient in ["horizontal", "diagonal"]:
+                key_axis = "y"
+                key = (max(r.y0, core.y0) + min(r.y1, core.y1)) / 2
+                tol = max(2.0, core.height * 0.025)
+            else:
+                key_axis = "x"
+                key = (max(r.x0, core.x0) + min(r.x1, core.x1)) / 2
+                tol = max(1.5, core.width * 0.18)
+
+        placed = False
+        for band in bands:
+            if band["axis"] == key_axis and abs(band["key"] - key) <= max(band["tol"], tol):
+                band["items"].append(item)
+                band["key"] = (band["key"] * (len(band["items"]) - 1) + key) / len(band["items"])
+                band["tol"] = max(band["tol"], tol)
+                band["colored"] = band["colored"] or obj["is_colored"]
+                band["max_width"] = max(band["max_width"], obj["width"])
+                band["total_core_overlap_ratio"] += item["core_overlap_ratio"]
+                placed = True
+                break
+
+        if not placed:
+            bands.append({
+                "axis": key_axis,
+                "key": key,
+                "tol": tol,
+                "items": [item],
+                "colored": obj["is_colored"],
+                "max_width": obj["width"],
+                "total_core_overlap_ratio": item["core_overlap_ratio"],
+            })
+
+    # Cap overlap ratio because split segments inflate it.
+    for band in bands:
+        band["item_count"] = len(band["items"])
+        band["total_core_overlap_ratio"] = min(0.25, band["total_core_overlap_ratio"])
+
+    return bands
+
+
+
+def raster_colored_core_score(page, text_rect, core):
+    """
+    Controlled raster rescue for Medium.
+
+    Looks only inside the blue text-core zone and measures saturated
+    colored pixels. This can rescue Medium, but must not create High.
+    """
+    if core.is_empty:
+        return {
+            "raster_core_colored_density": 0.0,
+            "raster_core_dark_density": 0.0,
+            "raster_colored_core_score": 0.0,
+        }
+
+    zoom = 5.0
+    pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), clip=core, alpha=False)
+    img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+    arr = np.asarray(img).astype(np.int16)
+
+    if arr.size == 0:
+        return {
+            "raster_core_colored_density": 0.0,
+            "raster_core_dark_density": 0.0,
+            "raster_colored_core_score": 0.0,
+        }
+
+    r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
+
+    color_spread = np.maximum.reduce([r, g, b]) - np.minimum.reduce([r, g, b])
+    not_white = ~((r > 238) & (g > 238) & (b > 238))
+
+    colored = (color_spread > 60) & not_white
+    dark = (r < 95) & (g < 95) & (b < 95)
+
+    colored_density = float(colored.mean())
+    dark_density = float(dark.mean())
+
+    score = clamp(colored_density * 260)
+
+    return {
+        "raster_core_colored_density": round(colored_density, 5),
+        "raster_core_dark_density": round(dark_density, 5),
+        "raster_colored_core_score": round(score, 2),
+    }
+
+
+def raster_colored_contact_score(page, contact):
+    """
+    Medium contact-zone raster signal.
+
+    This looks inside the medium contact zone, not the broad nearby zone.
+    It helps catch readable-but-review-worthy contact cases where vector
+    line extraction misses curve/path/arc geometry.
+    """
+    if contact.is_empty:
+        return {
+            "raster_contact_colored_density": 0.0,
+            "raster_contact_dark_density": 0.0,
+            "raster_colored_contact_score": 0.0,
+        }
+
+    zoom = 5.0
+    pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), clip=contact, alpha=False)
+    img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+    arr = np.asarray(img).astype(np.int16)
+
+    if arr.size == 0:
+        return {
+            "raster_contact_colored_density": 0.0,
+            "raster_contact_dark_density": 0.0,
+            "raster_colored_contact_score": 0.0,
+        }
+
+    r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
+
+    color_spread = np.maximum.reduce([r, g, b]) - np.minimum.reduce([r, g, b])
+    not_white = ~((r > 238) & (g > 238) & (b > 238))
+
+    colored = (color_spread > 60) & not_white
+    dark = (r < 95) & (g < 95) & (b < 95)
+
+    colored_density = float(colored.mean())
+    dark_density = float(dark.mean())
+
+    # Contact zone is larger than core, so score is scaled a little stronger.
+    score = clamp(colored_density * 320)
+
+    return {
+        "raster_contact_colored_density": round(colored_density, 5),
+        "raster_contact_dark_density": round(dark_density, 5),
+        "raster_colored_contact_score": round(score, 2),
+    }
+
+
+
+
+def classify_high_candidate(row, scores):
+    """
+    Conservative High layer.
+
+    High means the text is likely unreadable / seriously damaged.
+    This must NOT be triggered by nearby/contact evidence alone.
+
+    Allowed High evidence:
+    - multiple real strict-core crossing bands
+    - compact symbol/shape overlap
+    - very strong raster pollution inside strict core
+    - vertical text mixed with strong contact/core evidence
+    """
+    expected_current_pred = scores.get("predicted", "low")
+
+    unique_bands = scores.get("unique_crossing_band_count", 0)
+    colored_bands = scores.get("colored_band_count", 0)
+    thick_bands = scores.get("thick_band_count", 0)
+    band_score = scores.get("band_score", 0.0)
+
+    compact_shape_count = scores.get("compact_shape_count", 0)
+    compact_shape_score = scores.get("compact_shape_score", 0.0)
+
+    raster_core = scores.get("raster_colored_core_score", 0.0)
+    raster_core_dark = scores.get("raster_core_dark_density", 0.0)
+    raster_contact = scores.get("raster_colored_contact_score", 0.0)
+
+    contact_score = scores.get("contact_score", 0.0)
+    contact_lines = scores.get("contact_line_count", 0)
+    contact_colored_lines = scores.get("contact_colored_line_count", 0)
+    contact_curves = scores.get("contact_curve_count", 0)
+    contact_colored_curves = scores.get("contact_colored_curve_count", 0)
+
+    orientation = row.get("orientation", "")
+    subtype = row.get("subtype", "")
+
+    high_core_raster_damage = 0.0
+    high_symbol_cover_score = 0.0
+    high_multiple_core_band_score = 0.0
+    high_text_mix_score = 0.0
+
+    # 1) Compact symbol/shape covering the strict core.
+    if compact_shape_count >= 1:
+        high_symbol_cover_score = compact_shape_score
+
+    # 2) Multiple real strict-core bands.
+    if unique_bands >= 2:
+        high_multiple_core_band_score = min(
+            100.0,
+            band_score + colored_bands * 10 + thick_bands * 12
+        )
+
+    # 3) Raster damage inside strict core.
+    # This should represent actual visual pollution inside the text body,
+    # not merely contact-zone activity.
+    high_core_raster_damage = min(
+        100.0,
+        raster_core * 1.15 + min(raster_core_dark * 220, 45)
+    )
+
+    # 4) Vertical text mix/contact damage.
+    # Vertical labels often become unreadable due to neighbouring text/geometry mixing.
+    if orientation == "vertical":
+        high_text_mix_score = min(
+            100.0,
+            contact_score * 0.45
+            + raster_contact * 0.35
+            + (contact_lines + contact_curves) * 3
+            + (contact_colored_lines + contact_colored_curves) * 7
+        )
+
+    high_score = max(
+        high_symbol_cover_score,
+        high_multiple_core_band_score,
+        high_core_raster_damage,
+        high_text_mix_score,
+    )
+
+    high_reason = ""
+
+    # Conservative override rules.
+    if high_symbol_cover_score >= 82 and high_core_raster_damage >= 35:
+        high_reason = "high_compact_symbol_cover_core_damage"
+    elif high_multiple_core_band_score >= 86 and high_core_raster_damage >= 30:
+        high_reason = "high_multiple_real_core_bands_damage"
+    elif high_core_raster_damage >= 82 and (unique_bands >= 1 or contact_score >= 55):
+        high_reason = "high_strong_raster_core_damage"
+    elif orientation == "vertical" and high_text_mix_score >= 82 and (
+        raster_contact >= 35 or contact_score >= 75
+    ):
+        high_reason = "high_vertical_text_mix_contact_damage"
+
+    if high_reason:
+        return {
+            "final_predicted": "high",
+            "final_reason": high_reason,
+            "high_score": round(high_score, 2),
+            "high_core_raster_damage": round(high_core_raster_damage, 2),
+            "high_symbol_cover_score": round(high_symbol_cover_score, 2),
+            "high_multiple_core_band_score": round(high_multiple_core_band_score, 2),
+            "high_text_mix_score": round(high_text_mix_score, 2),
+        }
+
+    return {
+        "final_predicted": expected_current_pred,
+        "final_reason": scores.get("reason", ""),
+        "high_score": round(high_score, 2),
+        "high_core_raster_damage": round(high_core_raster_damage, 2),
+        "high_symbol_cover_score": round(high_symbol_cover_score, 2),
+        "high_multiple_core_band_score": round(high_multiple_core_band_score, 2),
+        "high_text_mix_score": round(high_text_mix_score, 2),
+    }
+
+
+
+def score_low_medium(objects, page, text_rect, core, orientation, subtype):
+    contact = medium_contact_rect(text_rect, orientation)
+    near = expand_rect(text_rect, text_rect.width * 0.7 + 10, text_rect.height * 1.4 + 10)
+    core_area = max(1.0, rect_area(core))
+    contact_area = max(1.0, rect_area(contact))
+
+    crossing_items = []
+    nearby_count = 0
+    compact_shape_count = 0
+    compact_shape_overlap_ratio = 0.0
+
+    contact_line_count = 0
+    contact_colored_line_count = 0
+    contact_curve_count = 0
+    contact_colored_curve_count = 0
+    contact_rect_count = 0
+    contact_overlap_ratio_total = 0.0
+
+    for obj in objects:
+        if obj["rect"].is_empty:
+            continue
+
+        if (obj["rect"] & near).is_empty:
+            continue
+
+        nearby_count += 1
+
+        if obj["kind"] == "line":
+            # Strict core crossing for band logic.
+            if segment_intersects_rect(obj["p1"], obj["p2"], core):
+                core_overlap = intersection_area(obj["rect"], core)
+                core_overlap_ratio = core_overlap / core_area if core_overlap > 0 else 0.0
+
+                # Very tiny overlap often means just touching edge / bbox artifact.
+                if core_overlap_ratio >= 0.003 or obj["width"] >= 1.2:
+                    crossing_items.append({
+                        "obj": obj,
+                        "core_overlap_ratio": core_overlap_ratio,
+                    })
+
+            # Medium contact-zone line evidence.
+            if segment_intersects_rect(obj["p1"], obj["p2"], contact):
+                contact_line_count += 1
+                if obj["is_colored"]:
+                    contact_colored_line_count += 1
+                contact_overlap = intersection_area(obj["rect"], contact)
+                contact_overlap_ratio_total += contact_overlap / contact_area if contact_overlap > 0 else 0.0
+
+        elif obj["kind"] == "rect":
+            core_overlap = intersection_area(obj["rect"], core)
+            contact_overlap = intersection_area(obj["rect"], contact)
+
+            if contact_overlap > 0:
+                contact_rect_count += 1
+                contact_overlap_ratio_total += contact_overlap / contact_area
+
+            if core_overlap <= 0:
+                continue
+
+            shape_overlap_ratio = core_overlap / core_area
+
+            compact_w = obj["rect"].width <= max(text_rect.width * 1.15, 18)
+            compact_h = obj["rect"].height <= max(text_rect.height * 1.8, 18)
+            is_compact = compact_w and compact_h
+
+            if is_compact and (obj.get("is_filled") or shape_overlap_ratio >= 0.035):
+                compact_shape_count += 1
+                compact_shape_overlap_ratio += shape_overlap_ratio
+
+        elif obj["kind"] == "curve":
+            # Curve/path-aware Medium contact evidence.
+            # Use contact zone, not broad nearby zone.
+            contact_overlap = intersection_area(obj["rect"], contact)
+            if contact_overlap <= 0:
+                continue
+
+            contact_overlap_ratio = contact_overlap / contact_area
+
+            # Avoid huge path bbox as symbol cover. Use only as contact evidence
+            # when reasonably local or with meaningful overlap.
+            compact_w = obj["rect"].width <= max(text_rect.width * 4.0, 80)
+            compact_h = obj["rect"].height <= max(text_rect.height * 4.0, 80)
+            reasonably_local = compact_w and compact_h
+
+            if reasonably_local or contact_overlap_ratio >= 0.035:
+                contact_curve_count += 1
+                if obj["is_colored"]:
+                    contact_colored_curve_count += 1
+                contact_overlap_ratio_total += min(0.08, contact_overlap_ratio)
+
+    bands = cluster_crossing_bands(crossing_items, orientation, core)
+
+    unique_band_count = len(bands)
+    colored_band_count = sum(1 for b in bands if b["colored"])
+    thick_band_count = sum(1 for b in bands if b["max_width"] >= 1.2)
+    total_band_overlap_ratio = min(0.35, sum(b["total_core_overlap_ratio"] for b in bands))
+
+    band_score = clamp(
+        unique_band_count * 18
+        + colored_band_count * 12
+        + thick_band_count * 10
+        + total_band_overlap_ratio * 110
+    )
+
+    compact_shape_score = clamp(
+        compact_shape_count * 35
+        + min(0.25, compact_shape_overlap_ratio) * 180
+    )
+
+    nearby_score = clamp(min(nearby_count, 40) * 1.1)
+
+    raster_scores = raster_colored_core_score(page, text_rect, core)
+    raster_colored_core_score_value = raster_scores["raster_colored_core_score"]
+
+    raster_contact_scores = raster_colored_contact_score(page, contact)
+    raster_colored_contact_score_value = raster_contact_scores["raster_colored_contact_score"]
+
+    contact_overlap_ratio_total = min(0.35, contact_overlap_ratio_total)
+
+    contact_score = clamp(
+        contact_line_count * 10
+        + contact_colored_line_count * 10
+        + contact_curve_count * 8
+        + contact_colored_curve_count * 8
+        + contact_rect_count * 5
+        + contact_overlap_ratio_total * 120
+        + raster_colored_contact_score_value * 0.55
+    )
+
+    # Low + Medium prediction:
+    # Low protection stays first. Nearby geometry alone never creates Medium.
+    long_conduit = subtype == "long_conduit_label"
+
+    has_real_band = unique_band_count >= 1
+    has_multiple_bands = unique_band_count >= 2
+    has_strong_band = band_score >= 55
+    has_colored_or_thick = colored_band_count >= 1 or thick_band_count >= 1
+    has_compact_shape = compact_shape_count >= 1 and compact_shape_score >= 55
+
+    # Strong low support:
+    # If strict core has very low colored interference and no real vector contact,
+    # keep Low even if nearby/contact raster looks busy.
+    #
+    # Important: raster contact alone should NOT create Medium.
+    # We need actual vector contact evidence from line/curve/rect objects.
+    has_vector_contact_evidence = (
+        contact_colored_line_count >= 1
+        or contact_colored_curve_count >= 1
+        or contact_line_count >= 2
+        or contact_curve_count >= 2
+    )
+
+    has_contact_evidence = has_vector_contact_evidence and contact_score >= 38
+    has_raster_contact_evidence = raster_colored_contact_score_value >= 26
+
+    if long_conduit:
+        # Long conduit remains strongly protected.
+        if has_compact_shape and compact_shape_score >= 70:
+            predicted = "medium"
+            reason = "long_conduit_compact_shape_touching_core_medium"
+        elif has_multiple_bands and has_colored_or_thick and band_score >= 82:
+            predicted = "medium"
+            reason = "long_conduit_strong_multiple_bands_medium"
+        elif has_real_band and has_colored_or_thick and band_score >= 62:
+            predicted = "medium"
+            reason = "long_conduit_colored_or_thick_real_band_medium"
+        elif raster_colored_core_score_value >= 38 and has_real_band and band_score >= 55:
+            predicted = "medium"
+            reason = "long_conduit_raster_colored_core_plus_band_medium"
+        else:
+            predicted = "low"
+            reason = "long_conduit_protected_low"
+    else:
+        # Real band / compact shape wins.
+        if has_compact_shape:
+            predicted = "medium"
+            reason = "compact_shape_touching_core_medium"
+        elif has_multiple_bands and band_score >= 45:
+            predicted = "medium"
+            reason = "multiple_real_crossing_bands_medium"
+        elif has_real_band and has_colored_or_thick and band_score >= 35:
+            predicted = "medium"
+            reason = "colored_or_thick_crossing_band_medium"
+        elif has_real_band and band_score >= 58:
+            predicted = "medium"
+            reason = "one_strong_crossing_band_medium"
+
+        # Strong Low guard:
+        # If core is visually clean and there is no vector contact object,
+        # do not let raster-contact noise alone promote to Medium.
+        elif (
+            raster_colored_core_score_value < 5
+            and not has_vector_contact_evidence
+            and unique_band_count == 0
+            and compact_shape_count == 0
+        ):
+            predicted = "low"
+            reason = "low_clean_core_no_vector_contact"
+
+        # Low guard: low colored core + no real contact stays Low.
+        elif raster_colored_core_score_value < 20 and not has_contact_evidence:
+            predicted = "low"
+            reason = "low_colored_core_clear_no_contact"
+
+        # Medium contact-zone rescue.
+        # Requires real vector contact evidence AND enough raster contact visibility.
+        # If rasterColorContact is below 20 and there is no real band/shape,
+        # keep it Low because the visible crop is still clean/readable.
+        elif (
+            has_contact_evidence
+            and raster_colored_contact_score_value >= 20
+            and (
+                has_raster_contact_evidence
+                or contact_colored_line_count >= 1
+                or contact_colored_curve_count >= 1
+                or contact_line_count >= 2
+                or contact_curve_count >= 2
+            )
+        ):
+            predicted = "medium"
+            reason = "medium_contact_zone_rescue"
+
+        elif raster_colored_core_score_value >= 32:
+            predicted = "medium"
+            reason = "raster_colored_core_medium_rescue"
+        else:
+            predicted = "low"
+            reason = "readable_or_nearby_geometry_low"
+
+    return {
+        "near": near,
+        "crossing_items": crossing_items,
+        "bands": bands,
+        "unique_crossing_band_count": unique_band_count,
+        "colored_band_count": colored_band_count,
+        "thick_band_count": thick_band_count,
+        "total_band_overlap_ratio": round(total_band_overlap_ratio, 5),
+        "band_score": round(band_score, 2),
+        "compact_shape_count": compact_shape_count,
+        "compact_shape_score": round(compact_shape_score, 2),
+        "nearby_count": nearby_count,
+        "nearby_score": round(nearby_score, 2),
+        **raster_scores,
+        **raster_contact_scores,
+        "contact_line_count": contact_line_count,
+        "contact_colored_line_count": contact_colored_line_count,
+        "contact_curve_count": contact_curve_count,
+        "contact_colored_curve_count": contact_colored_curve_count,
+        "contact_rect_count": contact_rect_count,
+        "contact_overlap_ratio_total": round(contact_overlap_ratio_total, 5),
+        "contact_score": round(contact_score, 2),
+        "contact_rect": contact,
+        "predicted": predicted,
+        "reason": reason,
+    }
+
+
+def render_debug(pdf, page_no, row, text_rect, core, scores):
+    OUT_DEBUG_DIR.mkdir(parents=True, exist_ok=True)
+
+    page = pdf[page_no - 1]
+    near = scores["near"]
+    contact = scores.get("contact_rect")
+
+    crop_rect = expand_rect(text_rect, text_rect.width * 1.25 + 45, text_rect.height * 2.0 + 45) & page.rect
+    zoom = 4.0
+
+    pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), clip=crop_rect, alpha=False)
+    img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples).convert("RGBA")
+    draw = ImageDraw.Draw(img, "RGBA")
+
+    def to_img_rect(r):
+        return [
+            (r.x0 - crop_rect.x0) * zoom,
+            (r.y0 - crop_rect.y0) * zoom,
+            (r.x1 - crop_rect.x0) * zoom,
+            (r.y1 - crop_rect.y0) * zoom,
+        ]
+
+    def to_img_point(p):
+        return [
+            (p.x - crop_rect.x0) * zoom,
+            (p.y - crop_rect.y0) * zoom,
+        ]
+
+    # Orange = nearby search
+    draw.rectangle(to_img_rect(near), outline=(255, 165, 0, 255), width=4)
+
+    # Green = medium contact zone
+    if contact is not None:
+        draw.rectangle(to_img_rect(contact), outline=(0, 180, 0, 255), width=4)
+
+    # Blue = core
+    draw.rectangle(to_img_rect(core), fill=(0, 80, 255, 35), outline=(0, 80, 255, 255), width=5)
+
+    # Red = text bbox
+    draw.rectangle(to_img_rect(text_rect), outline=(255, 0, 0, 255), width=6)
+
+    # Cyan = raw crossing segments that survived low-protection filtering
+    for item in scores["crossing_items"]:
+        obj = item["obj"]
+        p1 = to_img_point(obj["p1"])
+        p2 = to_img_point(obj["p2"])
+        draw.line(p1 + p2, fill=(0, 255, 255, 230), width=max(2, int(obj["width"] * zoom)))
+
+    # Purple circles = unique crossing bands
+    for band in scores["bands"]:
+        if band["axis"] == "x":
+            x = (band["key"] - crop_rect.x0) * zoom
+            y = ((core.y0 + core.y1) / 2 - crop_rect.y0) * zoom
+        else:
+            x = ((core.x0 + core.x1) / 2 - crop_rect.x0) * zoom
+            y = (band["key"] - crop_rect.y0) * zoom
+
+        draw.ellipse([x - 10, y - 10, x + 10, y + 10], outline=(180, 0, 255, 255), width=4)
+
+    label = (
+        f"LMH-V1={scores['predicted'].upper()} "
+        f"bands={scores['unique_crossing_band_count']} "
+        f"bandScore={scores['band_score']} "
+        f"shape={scores['compact_shape_score']} "
+        f"near={scores['nearby_score']}"
+    )
+
+    draw.rectangle([8, 8, min(img.width - 8, 1150), 48], fill=(255, 255, 255, 230))
+    draw.text((14, 17), label, fill=(255, 0, 0, 255))
+
+    safe_text = row["text"].replace("/", "_").replace('"', "").replace(" ", "_")[:40]
+    out_name = f"{int(row['index']):04d}_{scores['predicted']}_{safe_text}.png"
+    out_path = OUT_DEBUG_DIR / out_name
+    img.convert("RGB").save(out_path)
+
+    return f"vector_low_medium_high_experiment_v1_debug/{out_name}"
+
+
+def build_html(rows):
+    cards = []
+
+    ok_count = 0
+    for r in rows:
+        ok = (
+            (r["expected"] == "low" and r["predicted"] in ["low", "ignored"])
+            or (r["expected"] == "medium" and r["predicted"] == "medium")
+            or (r["expected"] == "high" and r["predicted"] == "high")
+        )
+        if ok:
+            ok_count += 1
+
+        cards.append(f"""
+        <div class="card">
+          <div class="meta" style="background:#e8f1ff">
+            <h2>{"OK" if ok else "MISS"} — #{r['index']} — {html.escape(r['text'])}</h2>
+            <div><b>Expected:</b> {html.escape(r['expected'].upper())}</div>
+            <div><b>Current pipeline level:</b> {html.escape(str(r['current_level']).upper())}</div>
+            <div><b>Low + Medium predicted:</b> {html.escape(r['predicted'].upper())}</div>
+            <div><b>Reason:</b> {html.escape(r['reason'])}</div>
+            <hr/>
+            <div><b>Subtype:</b> {html.escape(r['subtype'])} &nbsp; <b>Orientation:</b> {html.escape(r['orientation'])}</div>
+            <div>
+              <b>Low + Medium scores:</b>
+              bands={r['unique_crossing_band_count']},
+              coloredBands={r['colored_band_count']},
+              thickBands={r['thick_band_count']},
+              bandScore={r['band_score']},
+              shapeCount={r['compact_shape_count']},
+              shapeScore={r['compact_shape_score']},
+              nearbyScore={r['nearby_score']}, rasterColorCore={r.get('raster_colored_core_score', '')},
+              rasterColorContact={r.get('raster_colored_contact_score', '')},
+              contactScore={r.get('contact_score', '')},
+              contactLines={r.get('contact_line_count', '')},
+              contactColoredLines={r.get('contact_colored_line_count', '')},
+              contactCurves={r.get('contact_curve_count', '')},
+              contactColoredCurves={r.get('contact_colored_curve_count', '')},
+              contactRects={r.get('contact_rect_count', '')},
+              contactOverlap={r.get('contact_overlap_ratio_total', '')}
+            </div>
+          </div>
+
+          <div class="grid4">
+            <div>
+              <div class="label">Original crop</div>
+              <img src="{html.escape(str(r['crop_file']))}" />
+            </div>
+            <div>
+              <div class="label">Old OI</div>
+              <img src="{html.escape(str(r['debug_image_obstruction']))}" />
+            </div>
+            <div>
+              <div class="label">Old RD</div>
+              <img src="{html.escape(str(r['debug_image_render_diff']))}" />
+            </div>
+            <div>
+              <div class="label">Low + Medium vector debug</div>
+              <img src="{html.escape(str(r['debug_image_low_only']))}" />
+            </div>
+          </div>
+        </div>
+        """)
+
+    html_text = f"""<!doctype html>
+<html>
+<head>
+<meta charset="utf-8"/>
+<title>Low + Medium + High Vector Experiment V1</title>
+<style>
+body {{
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  margin: 24px;
+  background: #f7f7f7;
+}}
+.summary, .card {{
+  background: white;
+  border: 1px solid #ddd;
+  border-radius: 12px;
+  padding: 14px;
+  margin-bottom: 24px;
+}}
+.meta {{
+  padding: 12px;
+  border-radius: 8px;
+  margin-bottom: 14px;
+  line-height: 1.55;
+}}
+.grid4 {{
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}}
+.label {{
+  font-weight: 700;
+  font-size: 13px;
+  margin-bottom: 6px;
+}}
+img {{
+  width: 100%;
+  border: 1px solid #aaa;
+  background: white;
+}}
+</style>
+</head>
+<body>
+<h1>Low + Medium + High Vector Experiment V1</h1>
+<div class="summary">
+  <b>Goal:</b> Preserve Low protection while detecting Medium review-worthy line/symbol interactions.<br/>
+  <b>Low + Medium examples checked:</b> {len(rows)}<br/>
+  <b>Success:</b> {ok_count} / {len(rows)} matched expected Low/Medium<br/>
+  <br/>
+  Red = text bbox. Blue = strict core. Green = medium contact zone. Orange = nearby search. Cyan = raw crossing segments. Purple dots = unique crossing bands.
+</div>
+{''.join(cards)}
+</body>
+</html>
+"""
+    OUT_HTML.write_text(html_text, encoding="utf-8")
+
+
+def main():
+    manifest = json.loads(MANIFEST_JSON.read_text(encoding="utf-8"))
+    manifest_by_idx = {int(m["index"]): m for m in manifest}
+
+    gt = json.loads(GROUND_TRUTH_JSON.read_text(encoding="utf-8"))
+    gt = {int(k): v for k, v in gt.items()}
+
+    with CANDIDATES_CSV.open("r", encoding="utf-8") as f:
+        candidates = {int(r["index"]): r for r in csv.DictReader(f)}
+
+    pdf = fitz.open(PDF_PATH)
+    vector_cache = {}
+    out_rows = []
+
+    for idx in TEST_INDICES:
+        if idx not in manifest_by_idx:
+            raise RuntimeError(f"Missing manifest index #{idx}")
+        if idx not in candidates:
+            raise RuntimeError(f"Missing candidate index #{idx}")
+
+        item = manifest_by_idx[idx]
+        row = candidates[idx]
+
+        page_no = int(item["page"])
+        page = pdf[page_no - 1]
+
+        if page_no not in vector_cache:
+            vector_cache[page_no] = extract_vector_objects(page)
+
+        text_rect = fitz.Rect(item["bbox"])
+        orientation = row.get("orientation") or ("vertical" if text_rect.height > text_rect.width * 1.4 else "horizontal")
+        core = core_rect(text_rect, orientation)
+
+        scores = score_low_medium(
+            objects=vector_cache[page_no],
+            page=page,
+            text_rect=text_rect,
+            core=core,
+            orientation=orientation,
+            subtype=row["subtype"],
+        )
+
+        high_result = classify_high_candidate(row, scores)
+
+        scores["predicted"] = high_result["final_predicted"]
+        scores["reason"] = high_result["final_reason"]
+        scores["high_score"] = high_result["high_score"]
+        scores["high_core_raster_damage"] = high_result["high_core_raster_damage"]
+        scores["high_symbol_cover_score"] = high_result["high_symbol_cover_score"]
+        scores["high_multiple_core_band_score"] = high_result["high_multiple_core_band_score"]
+        scores["high_text_mix_score"] = high_result["high_text_mix_score"]
+
+        debug_rel = render_debug(pdf, page_no, row, text_rect, core, scores)
+
+        out = {
+            "index": idx,
+            "text": row["text"],
+            "expected": gt[idx]["expected"],
+            "expected_reason": gt[idx]["reason"],
+            "current_level": row["confidence_level"],
+            "predicted": scores["predicted"],
+            "reason": scores["reason"],
+            "high_score": scores["high_score"],
+            "high_core_raster_damage": scores["high_core_raster_damage"],
+            "high_symbol_cover_score": scores["high_symbol_cover_score"],
+            "high_multiple_core_band_score": scores["high_multiple_core_band_score"],
+            "high_text_mix_score": scores["high_text_mix_score"],
+            "subtype": row["subtype"],
+            "orientation": orientation,
+            "unique_crossing_band_count": scores["unique_crossing_band_count"],
+            "colored_band_count": scores["colored_band_count"],
+            "thick_band_count": scores["thick_band_count"],
+            "total_band_overlap_ratio": scores["total_band_overlap_ratio"],
+            "band_score": scores["band_score"],
+            "compact_shape_count": scores["compact_shape_count"],
+            "compact_shape_score": scores["compact_shape_score"],
+            "nearby_count": scores["nearby_count"],
+            "nearby_score": scores["nearby_score"],
+            "raster_core_colored_density": scores["raster_core_colored_density"],
+            "raster_core_dark_density": scores["raster_core_dark_density"],
+            "raster_colored_core_score": scores["raster_colored_core_score"],
+            "raster_contact_colored_density": scores["raster_contact_colored_density"],
+            "raster_contact_dark_density": scores["raster_contact_dark_density"],
+            "raster_colored_contact_score": scores["raster_colored_contact_score"],
+            "contact_line_count": scores["contact_line_count"],
+            "contact_colored_line_count": scores["contact_colored_line_count"],
+            "contact_curve_count": scores["contact_curve_count"],
+            "contact_colored_curve_count": scores["contact_colored_curve_count"],
+            "contact_rect_count": scores["contact_rect_count"],
+            "contact_overlap_ratio_total": scores["contact_overlap_ratio_total"],
+            "contact_score": scores["contact_score"],
+            "crop_file": row["crop_file"],
+            "debug_image_obstruction": row["debug_image_obstruction"],
+            "debug_image_render_diff": row["debug_image_render_diff"],
+            "debug_image_low_only": debug_rel,
+        }
+
+        out_rows.append(out)
+
+    pdf.close()
+
+    OUT_JSON.write_text(json.dumps(out_rows, indent=2), encoding="utf-8")
+
+    with OUT_CSV.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=list(out_rows[0].keys()))
+        writer.writeheader()
+        writer.writerows(out_rows)
+
+    build_html(out_rows)
+
+    print(f"Low + Medium + High examples scored: {len(out_rows)}")
+    print(f"HTML: {OUT_HTML}")
+    print(f"CSV: {OUT_CSV}")
+    print(f"JSON: {OUT_JSON}")
+
+    print("\nLow + Medium + High result:")
+    ok_count = 0
+    for r in out_rows:
+        ok = (
+            (r["expected"] == "low" and r["predicted"] in ["low", "ignored"])
+            or (r["expected"] == "medium" and r["predicted"] == "medium")
+            or (r["expected"] == "high" and r["predicted"] == "high")
+        )
+        if ok:
+            ok_count += 1
+        print(
+            f"{'OK' if ok else 'MISS'} #{r['index']} | "
+            f"expected={r['expected']:<5} predicted={r['predicted']:<7} "
+            f"current={str(r['current_level']):<7} "
+            f"bands={r['unique_crossing_band_count']:<3} "
+            f"bandScore={r['band_score']:<6} "
+            f"shapeScore={r['compact_shape_score']:<6} "
+            f"text={r['text']}"
+        )
+
+    print(f"\nSuccess: {ok_count} / {len(out_rows)} matched expected Low/Medium/High")
+
+
+if __name__ == "__main__":
+    main()

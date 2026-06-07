@@ -1,0 +1,679 @@
+import csv
+import html
+import json
+import math
+from pathlib import Path
+
+import fitz
+from PIL import Image, ImageDraw
+
+
+PDF_PATH = Path("output/normalized/sample_normalized.pdf")
+ROOT = Path("output/text_crops_all_electrical_normalized")
+MANIFEST_JSON = ROOT / "text_crops_manifest.json"
+CANDIDATES_CSV = ROOT / "all_electrical_candidates.csv"
+GROUND_TRUTH_JSON = ROOT / "experiment_ground_truth_v2.json"
+
+OUT_JSON = ROOT / "vector_low_medium_experiment_scores.json"
+OUT_CSV = ROOT / "vector_low_medium_experiment_scores.csv"
+OUT_HTML = ROOT / "vector_low_medium_experiment_review.html"
+OUT_DEBUG_DIR = ROOT / "vector_low_medium_experiment_debug"
+
+LOW_INDICES = [6, 257, 293, 297, 384, 391, 430, 420, 90, 898, 965, 785]
+
+MEDIUM_INDICES = [110, 212, 799, 804, 820, 269, 390, 530, 775, 174, 847, 340, 331]
+
+TEST_INDICES = LOW_INDICES + MEDIUM_INDICES
+
+
+def clamp(v, lo=0.0, hi=100.0):
+    return max(lo, min(hi, float(v)))
+
+
+def n(v, default=0.0):
+    try:
+        return float(v)
+    except Exception:
+        return default
+
+
+def rect_area(r):
+    return max(0.0, r.width) * max(0.0, r.height)
+
+
+def intersection_area(a, b):
+    inter = a & b
+    if inter.is_empty:
+        return 0.0
+    return rect_area(inter)
+
+
+def expand_rect(r, pad_x, pad_y):
+    return fitz.Rect(r.x0 - pad_x, r.y0 - pad_y, r.x1 + pad_x, r.y1 + pad_y)
+
+
+def core_rect(text_rect, orientation):
+    w = text_rect.width
+    h = text_rect.height
+
+    if orientation == "vertical":
+        return fitz.Rect(
+            text_rect.x0 + w * 0.22,
+            text_rect.y0 + h * 0.03,
+            text_rect.x1 - w * 0.22,
+            text_rect.y1 - h * 0.03,
+        )
+
+    return fitz.Rect(
+        text_rect.x0 + w * 0.03,
+        text_rect.y0 + h * 0.25,
+        text_rect.x1 - w * 0.03,
+        text_rect.y1 - h * 0.25,
+    )
+
+
+def color_strength(color):
+    if not color:
+        return 0.0
+    try:
+        r, g, b = color[:3]
+        return max(r, g, b) - min(r, g, b)
+    except Exception:
+        return 0.0
+
+
+def is_colored(color):
+    return color_strength(color) >= 0.18
+
+
+def line_orientation(p1, p2):
+    dx = abs(p2.x - p1.x)
+    dy = abs(p2.y - p1.y)
+
+    if dx < 1e-6 and dy < 1e-6:
+        return "point"
+
+    if dy > dx * 2.5:
+        return "vertical"
+
+    if dx > dy * 2.5:
+        return "horizontal"
+
+    return "diagonal"
+
+
+def segment_length(p1, p2):
+    return math.hypot(p2.x - p1.x, p2.y - p1.y)
+
+
+def segment_intersects_rect(p1, p2, rect):
+    # First quick bbox check.
+    seg_rect = fitz.Rect(
+        min(p1.x, p2.x),
+        min(p1.y, p2.y),
+        max(p1.x, p2.x),
+        max(p1.y, p2.y),
+    )
+
+    if (seg_rect & rect).is_empty:
+        return False
+
+    # Conservative enough for now.
+    return True
+
+
+def extract_vector_objects(page):
+    objects = []
+
+    for d_idx, d in enumerate(page.get_drawings()):
+        stroke = d.get("color")
+        fill = d.get("fill")
+        width = float(d.get("width") or 0.5)
+        colored = is_colored(stroke) or is_colored(fill)
+        items = d.get("items") or []
+
+        for item in items:
+            op = item[0]
+
+            if op == "l" and len(item) >= 3:
+                p1 = fitz.Point(item[1])
+                p2 = fitz.Point(item[2])
+
+                seg_rect = fitz.Rect(
+                    min(p1.x, p2.x),
+                    min(p1.y, p2.y),
+                    max(p1.x, p2.x),
+                    max(p1.y, p2.y),
+                )
+
+                objects.append({
+                    "kind": "line",
+                    "drawing_index": d_idx,
+                    "rect": seg_rect,
+                    "p1": p1,
+                    "p2": p2,
+                    "width": width,
+                    "stroke": stroke,
+                    "fill": fill,
+                    "is_colored": colored,
+                    "orientation": line_orientation(p1, p2),
+                    "length": segment_length(p1, p2),
+                })
+
+            elif op == "re" and len(item) >= 2:
+                rr = fitz.Rect(item[1])
+                objects.append({
+                    "kind": "rect",
+                    "drawing_index": d_idx,
+                    "rect": rr,
+                    "width": width,
+                    "stroke": stroke,
+                    "fill": fill,
+                    "is_colored": colored,
+                    "is_filled": fill is not None,
+                    "orientation": "shape",
+                    "length": max(rr.width, rr.height),
+                })
+
+    return objects
+
+
+def cluster_crossing_bands(crossing_items, orientation, core):
+    """
+    Convert many tiny PDF line segments into unique visual crossing bands.
+
+    For horizontal text:
+      vertical/diagonal crossings are clustered by x-position.
+      horizontal crossings are clustered by y-position.
+
+    For vertical text:
+      horizontal/diagonal crossings are clustered by y-position.
+      vertical crossings are clustered by x-position.
+    """
+    if not crossing_items:
+        return []
+
+    bands = []
+
+    for item in crossing_items:
+        obj = item["obj"]
+        r = obj["rect"]
+        orient = obj["orientation"]
+
+        if orientation == "horizontal":
+            if orient in ["vertical", "diagonal"]:
+                key_axis = "x"
+                key = (max(r.x0, core.x0) + min(r.x1, core.x1)) / 2
+                tol = max(2.0, core.width * 0.025)
+            else:
+                key_axis = "y"
+                key = (max(r.y0, core.y0) + min(r.y1, core.y1)) / 2
+                tol = max(1.5, core.height * 0.18)
+        else:
+            if orient in ["horizontal", "diagonal"]:
+                key_axis = "y"
+                key = (max(r.y0, core.y0) + min(r.y1, core.y1)) / 2
+                tol = max(2.0, core.height * 0.025)
+            else:
+                key_axis = "x"
+                key = (max(r.x0, core.x0) + min(r.x1, core.x1)) / 2
+                tol = max(1.5, core.width * 0.18)
+
+        placed = False
+        for band in bands:
+            if band["axis"] == key_axis and abs(band["key"] - key) <= max(band["tol"], tol):
+                band["items"].append(item)
+                band["key"] = (band["key"] * (len(band["items"]) - 1) + key) / len(band["items"])
+                band["tol"] = max(band["tol"], tol)
+                band["colored"] = band["colored"] or obj["is_colored"]
+                band["max_width"] = max(band["max_width"], obj["width"])
+                band["total_core_overlap_ratio"] += item["core_overlap_ratio"]
+                placed = True
+                break
+
+        if not placed:
+            bands.append({
+                "axis": key_axis,
+                "key": key,
+                "tol": tol,
+                "items": [item],
+                "colored": obj["is_colored"],
+                "max_width": obj["width"],
+                "total_core_overlap_ratio": item["core_overlap_ratio"],
+            })
+
+    # Cap overlap ratio because split segments inflate it.
+    for band in bands:
+        band["item_count"] = len(band["items"])
+        band["total_core_overlap_ratio"] = min(0.25, band["total_core_overlap_ratio"])
+
+    return bands
+
+
+def score_low_medium(objects, text_rect, core, orientation, subtype):
+    near = expand_rect(text_rect, text_rect.width * 0.7 + 10, text_rect.height * 1.4 + 10)
+    core_area = max(1.0, rect_area(core))
+
+    crossing_items = []
+    nearby_count = 0
+    compact_shape_count = 0
+    compact_shape_overlap_ratio = 0.0
+
+    for obj in objects:
+        if obj["rect"].is_empty:
+            continue
+
+        if (obj["rect"] & near).is_empty:
+            continue
+
+        nearby_count += 1
+
+        if obj["kind"] == "line":
+            if not segment_intersects_rect(obj["p1"], obj["p2"], core):
+                continue
+
+            core_overlap = intersection_area(obj["rect"], core)
+            core_overlap_ratio = core_overlap / core_area if core_overlap > 0 else 0.0
+
+            # Very tiny overlap often means just touching edge / bbox artifact.
+            if core_overlap_ratio < 0.003 and obj["width"] < 1.2:
+                continue
+
+            crossing_items.append({
+                "obj": obj,
+                "core_overlap_ratio": core_overlap_ratio,
+            })
+
+        elif obj["kind"] == "rect":
+            core_overlap = intersection_area(obj["rect"], core)
+            if core_overlap <= 0:
+                continue
+
+            shape_overlap_ratio = core_overlap / core_area
+
+            compact_w = obj["rect"].width <= max(text_rect.width * 1.15, 18)
+            compact_h = obj["rect"].height <= max(text_rect.height * 1.8, 18)
+            is_compact = compact_w and compact_h
+
+            if is_compact and (obj.get("is_filled") or shape_overlap_ratio >= 0.035):
+                compact_shape_count += 1
+                compact_shape_overlap_ratio += shape_overlap_ratio
+
+    bands = cluster_crossing_bands(crossing_items, orientation, core)
+
+    unique_band_count = len(bands)
+    colored_band_count = sum(1 for b in bands if b["colored"])
+    thick_band_count = sum(1 for b in bands if b["max_width"] >= 1.2)
+    total_band_overlap_ratio = min(0.35, sum(b["total_core_overlap_ratio"] for b in bands))
+
+    band_score = clamp(
+        unique_band_count * 18
+        + colored_band_count * 12
+        + thick_band_count * 10
+        + total_band_overlap_ratio * 110
+    )
+
+    compact_shape_score = clamp(
+        compact_shape_count * 35
+        + min(0.25, compact_shape_overlap_ratio) * 180
+    )
+
+    nearby_score = clamp(min(nearby_count, 40) * 1.1)
+
+    # Low + Medium prediction:
+    # Low protection stays first. Nearby geometry alone never creates Medium.
+    long_conduit = subtype == "long_conduit_label"
+
+    has_real_band = unique_band_count >= 1
+    has_multiple_bands = unique_band_count >= 2
+    has_strong_band = band_score >= 55
+    has_colored_or_thick = colored_band_count >= 1 or thick_band_count >= 1
+    has_compact_shape = compact_shape_count >= 1 and compact_shape_score >= 55
+
+    if long_conduit:
+        # Long conduit is protected as Low by default.
+        # It becomes Medium only if a meaningful crossing band or compact shape touches the core.
+        if has_compact_shape:
+            predicted = "medium"
+            reason = "long_conduit_compact_shape_touching_core_medium"
+        elif has_multiple_bands and has_colored_or_thick and band_score >= 50:
+            predicted = "medium"
+            reason = "long_conduit_multiple_colored_or_thick_bands_medium"
+        elif has_real_band and band_score >= 70:
+            predicted = "medium"
+            reason = "long_conduit_one_strong_band_medium"
+        else:
+            predicted = "low"
+            reason = "long_conduit_protected_low"
+    else:
+        # Non-long labels: Medium means real text-core interaction,
+        # not nearby geometry.
+        if has_compact_shape:
+            predicted = "medium"
+            reason = "compact_shape_touching_core_medium"
+        elif has_multiple_bands and band_score >= 45:
+            predicted = "medium"
+            reason = "multiple_real_crossing_bands_medium"
+        elif has_real_band and has_colored_or_thick and band_score >= 40:
+            predicted = "medium"
+            reason = "colored_or_thick_crossing_band_medium"
+        elif has_real_band and band_score >= 60:
+            predicted = "medium"
+            reason = "one_strong_crossing_band_medium"
+        else:
+            predicted = "low"
+            reason = "readable_or_nearby_geometry_low"
+
+    return {
+        "near": near,
+        "crossing_items": crossing_items,
+        "bands": bands,
+        "unique_crossing_band_count": unique_band_count,
+        "colored_band_count": colored_band_count,
+        "thick_band_count": thick_band_count,
+        "total_band_overlap_ratio": round(total_band_overlap_ratio, 5),
+        "band_score": round(band_score, 2),
+        "compact_shape_count": compact_shape_count,
+        "compact_shape_score": round(compact_shape_score, 2),
+        "nearby_count": nearby_count,
+        "nearby_score": round(nearby_score, 2),
+        "predicted": predicted,
+        "reason": reason,
+    }
+
+
+def render_debug(pdf, page_no, row, text_rect, core, scores):
+    OUT_DEBUG_DIR.mkdir(parents=True, exist_ok=True)
+
+    page = pdf[page_no - 1]
+    near = scores["near"]
+
+    crop_rect = expand_rect(text_rect, text_rect.width * 1.25 + 45, text_rect.height * 2.0 + 45) & page.rect
+    zoom = 4.0
+
+    pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), clip=crop_rect, alpha=False)
+    img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples).convert("RGBA")
+    draw = ImageDraw.Draw(img, "RGBA")
+
+    def to_img_rect(r):
+        return [
+            (r.x0 - crop_rect.x0) * zoom,
+            (r.y0 - crop_rect.y0) * zoom,
+            (r.x1 - crop_rect.x0) * zoom,
+            (r.y1 - crop_rect.y0) * zoom,
+        ]
+
+    def to_img_point(p):
+        return [
+            (p.x - crop_rect.x0) * zoom,
+            (p.y - crop_rect.y0) * zoom,
+        ]
+
+    # Orange = nearby search
+    draw.rectangle(to_img_rect(near), outline=(255, 165, 0, 255), width=4)
+
+    # Blue = core
+    draw.rectangle(to_img_rect(core), fill=(0, 80, 255, 35), outline=(0, 80, 255, 255), width=5)
+
+    # Red = text bbox
+    draw.rectangle(to_img_rect(text_rect), outline=(255, 0, 0, 255), width=6)
+
+    # Cyan = raw crossing segments that survived low-protection filtering
+    for item in scores["crossing_items"]:
+        obj = item["obj"]
+        p1 = to_img_point(obj["p1"])
+        p2 = to_img_point(obj["p2"])
+        draw.line(p1 + p2, fill=(0, 255, 255, 230), width=max(2, int(obj["width"] * zoom)))
+
+    # Purple circles = unique crossing bands
+    for band in scores["bands"]:
+        if band["axis"] == "x":
+            x = (band["key"] - crop_rect.x0) * zoom
+            y = ((core.y0 + core.y1) / 2 - crop_rect.y0) * zoom
+        else:
+            x = ((core.x0 + core.x1) / 2 - crop_rect.x0) * zoom
+            y = (band["key"] - crop_rect.y0) * zoom
+
+        draw.ellipse([x - 10, y - 10, x + 10, y + 10], outline=(180, 0, 255, 255), width=4)
+
+    label = (
+        f"LOW-MEDIUM={scores['predicted'].upper()} "
+        f"bands={scores['unique_crossing_band_count']} "
+        f"bandScore={scores['band_score']} "
+        f"shape={scores['compact_shape_score']} "
+        f"near={scores['nearby_score']}"
+    )
+
+    draw.rectangle([8, 8, min(img.width - 8, 1150), 48], fill=(255, 255, 255, 230))
+    draw.text((14, 17), label, fill=(255, 0, 0, 255))
+
+    safe_text = row["text"].replace("/", "_").replace('"', "").replace(" ", "_")[:40]
+    out_name = f"{int(row['index']):04d}_{scores['predicted']}_{safe_text}.png"
+    out_path = OUT_DEBUG_DIR / out_name
+    img.convert("RGB").save(out_path)
+
+    return f"vector_low_medium_experiment_debug/{out_name}"
+
+
+def build_html(rows):
+    cards = []
+
+    ok_count = 0
+    for r in rows:
+        ok = (
+            (r["expected"] == "low" and r["predicted"] in ["low", "ignored"])
+            or (r["expected"] == "medium" and r["predicted"] == "medium")
+        )
+        if ok:
+            ok_count += 1
+
+        cards.append(f"""
+        <div class="card">
+          <div class="meta" style="background:#e8f1ff">
+            <h2>{"OK" if ok else "MISS"} — #{r['index']} — {html.escape(r['text'])}</h2>
+            <div><b>Expected:</b> {html.escape(r['expected'].upper())}</div>
+            <div><b>Current pipeline level:</b> {html.escape(str(r['current_level']).upper())}</div>
+            <div><b>Low + Medium predicted:</b> {html.escape(r['predicted'].upper())}</div>
+            <div><b>Reason:</b> {html.escape(r['reason'])}</div>
+            <hr/>
+            <div><b>Subtype:</b> {html.escape(r['subtype'])} &nbsp; <b>Orientation:</b> {html.escape(r['orientation'])}</div>
+            <div>
+              <b>Low + Medium scores:</b>
+              bands={r['unique_crossing_band_count']},
+              coloredBands={r['colored_band_count']},
+              thickBands={r['thick_band_count']},
+              bandScore={r['band_score']},
+              shapeCount={r['compact_shape_count']},
+              shapeScore={r['compact_shape_score']},
+              nearbyScore={r['nearby_score']}
+            </div>
+          </div>
+
+          <div class="grid4">
+            <div>
+              <div class="label">Original crop</div>
+              <img src="{html.escape(str(r['crop_file']))}" />
+            </div>
+            <div>
+              <div class="label">Old OI</div>
+              <img src="{html.escape(str(r['debug_image_obstruction']))}" />
+            </div>
+            <div>
+              <div class="label">Old RD</div>
+              <img src="{html.escape(str(r['debug_image_render_diff']))}" />
+            </div>
+            <div>
+              <div class="label">Low + Medium vector debug</div>
+              <img src="{html.escape(str(r['debug_image_low_only']))}" />
+            </div>
+          </div>
+        </div>
+        """)
+
+    html_text = f"""<!doctype html>
+<html>
+<head>
+<meta charset="utf-8"/>
+<title>Low + Medium Vector Experiment</title>
+<style>
+body {{
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  margin: 24px;
+  background: #f7f7f7;
+}}
+.summary, .card {{
+  background: white;
+  border: 1px solid #ddd;
+  border-radius: 12px;
+  padding: 14px;
+  margin-bottom: 24px;
+}}
+.meta {{
+  padding: 12px;
+  border-radius: 8px;
+  margin-bottom: 14px;
+  line-height: 1.55;
+}}
+.grid4 {{
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}}
+.label {{
+  font-weight: 700;
+  font-size: 13px;
+  margin-bottom: 6px;
+}}
+img {{
+  width: 100%;
+  border: 1px solid #aaa;
+  background: white;
+}}
+</style>
+</head>
+<body>
+<h1>Low + Medium Vector Experiment</h1>
+<div class="summary">
+  <b>Goal:</b> Preserve Low protection while detecting Medium review-worthy line/symbol interactions.<br/>
+  <b>Low + Medium examples checked:</b> {len(rows)}<br/>
+  <b>Success:</b> {ok_count} / {len(rows)} matched expected Low/Medium<br/>
+  <br/>
+  Red = text bbox. Blue = text core. Orange = nearby search. Cyan = raw crossing segments. Purple dots = unique crossing bands.
+</div>
+{''.join(cards)}
+</body>
+</html>
+"""
+    OUT_HTML.write_text(html_text, encoding="utf-8")
+
+
+def main():
+    manifest = json.loads(MANIFEST_JSON.read_text(encoding="utf-8"))
+    manifest_by_idx = {int(m["index"]): m for m in manifest}
+
+    gt = json.loads(GROUND_TRUTH_JSON.read_text(encoding="utf-8"))
+    gt = {int(k): v for k, v in gt.items()}
+
+    with CANDIDATES_CSV.open("r", encoding="utf-8") as f:
+        candidates = {int(r["index"]): r for r in csv.DictReader(f)}
+
+    pdf = fitz.open(PDF_PATH)
+    vector_cache = {}
+    out_rows = []
+
+    for idx in TEST_INDICES:
+        if idx not in manifest_by_idx:
+            raise RuntimeError(f"Missing manifest index #{idx}")
+        if idx not in candidates:
+            raise RuntimeError(f"Missing candidate index #{idx}")
+
+        item = manifest_by_idx[idx]
+        row = candidates[idx]
+
+        page_no = int(item["page"])
+        page = pdf[page_no - 1]
+
+        if page_no not in vector_cache:
+            vector_cache[page_no] = extract_vector_objects(page)
+
+        text_rect = fitz.Rect(item["bbox"])
+        orientation = row.get("orientation") or ("vertical" if text_rect.height > text_rect.width * 1.4 else "horizontal")
+        core = core_rect(text_rect, orientation)
+
+        scores = score_low_medium(
+            objects=vector_cache[page_no],
+            text_rect=text_rect,
+            core=core,
+            orientation=orientation,
+            subtype=row["subtype"],
+        )
+
+        debug_rel = render_debug(pdf, page_no, row, text_rect, core, scores)
+
+        out = {
+            "index": idx,
+            "text": row["text"],
+            "expected": gt[idx]["expected"],
+            "expected_reason": gt[idx]["reason"],
+            "current_level": row["confidence_level"],
+            "predicted": scores["predicted"],
+            "reason": scores["reason"],
+            "subtype": row["subtype"],
+            "orientation": orientation,
+            "unique_crossing_band_count": scores["unique_crossing_band_count"],
+            "colored_band_count": scores["colored_band_count"],
+            "thick_band_count": scores["thick_band_count"],
+            "total_band_overlap_ratio": scores["total_band_overlap_ratio"],
+            "band_score": scores["band_score"],
+            "compact_shape_count": scores["compact_shape_count"],
+            "compact_shape_score": scores["compact_shape_score"],
+            "nearby_count": scores["nearby_count"],
+            "nearby_score": scores["nearby_score"],
+            "crop_file": row["crop_file"],
+            "debug_image_obstruction": row["debug_image_obstruction"],
+            "debug_image_render_diff": row["debug_image_render_diff"],
+            "debug_image_low_only": debug_rel,
+        }
+
+        out_rows.append(out)
+
+    pdf.close()
+
+    OUT_JSON.write_text(json.dumps(out_rows, indent=2), encoding="utf-8")
+
+    with OUT_CSV.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=list(out_rows[0].keys()))
+        writer.writeheader()
+        writer.writerows(out_rows)
+
+    build_html(out_rows)
+
+    print(f"Low-only examples scored: {len(out_rows)}")
+    print(f"HTML: {OUT_HTML}")
+    print(f"CSV: {OUT_CSV}")
+    print(f"JSON: {OUT_JSON}")
+
+    print("\nLow-only result:")
+    ok_count = 0
+    for r in out_rows:
+        ok = (
+            (r["expected"] == "low" and r["predicted"] in ["low", "ignored"])
+            or (r["expected"] == "medium" and r["predicted"] == "medium")
+        )
+        if ok:
+            ok_count += 1
+        print(
+            f"{'OK' if ok else 'MISS'} #{r['index']} | "
+            f"expected={r['expected']:<5} predicted={r['predicted']:<7} "
+            f"current={str(r['current_level']):<7} "
+            f"bands={r['unique_crossing_band_count']:<3} "
+            f"bandScore={r['band_score']:<6} "
+            f"shapeScore={r['compact_shape_score']:<6} "
+            f"text={r['text']}"
+        )
+
+    print(f"\nSuccess: {ok_count} / {len(out_rows)} matched expected Low/Medium")
+
+
+if __name__ == "__main__":
+    main()

@@ -551,6 +551,10 @@ def build_html(page_w, page_h, counts, total, boxes_html, source_pdf_name):
   let lastRenderedZoom = null;
   let lastRenderedRect = {{ x: 0, y: 0, w: 0, h: 0 }};
   let scrollTimeout = null;
+  let zoomFocusPageX = PAGE_W / 2;
+  let zoomFocusPageY = PAGE_H / 2;
+  let programmaticScrollLeft = 0;
+  let programmaticScrollTop = 0;
 
   function renderPDFPage(scale, force=false) {{
     if (!pdfDoc) return;
@@ -663,13 +667,19 @@ def build_html(page_w, page_h, counts, total, boxes_html, source_pdf_name):
   function handleScroll() {{
     if (!pdfDoc) return;
 
+    if (viewport.scrollLeft === programmaticScrollLeft && viewport.scrollTop === programmaticScrollTop) {{
+      return;
+    }}
+
+    const offsetX = stage.offsetLeft;
+    const offsetY = stage.offsetTop;
+    zoomFocusPageX = (viewport.scrollLeft + viewport.clientWidth / 2 - offsetX) / currentZoom;
+    zoomFocusPageY = (viewport.scrollTop + viewport.clientHeight / 2 - offsetY) / currentZoom;
+
     const scrollLeft = viewport.scrollLeft;
     const scrollTop = viewport.scrollTop;
     const clientWidth = viewport.clientWidth;
     const clientHeight = viewport.clientHeight;
-
-    const offsetX = stage.offsetLeft;
-    const offsetY = stage.offsetTop;
 
     const visibleLeft = Math.max(0, scrollLeft - offsetX);
     const visibleRight = Math.min(PAGE_W * currentZoom, scrollLeft + clientWidth - offsetX);
@@ -738,21 +748,10 @@ def build_html(page_w, page_h, counts, total, boxes_html, source_pdf_name):
     spacer.style.height = `${{scaledH + offsetY * 2}}px`;
 
     if (center) {{
-      if (oldZoom === z) {{
-        // First load or default center
-        viewport.scrollLeft = Math.max(0, (scaledW + offsetX * 2 - viewport.clientWidth) / 2);
-        viewport.scrollTop = Math.max(0, (scaledH + offsetY * 2 - viewport.clientHeight) / 2);
-      }} else {{
-        // Maintain the visual center of the viewport
-        const oldOffsetX = Math.max(24, (viewport.clientWidth - oldW) / 2);
-        const oldOffsetY = Math.max(24, (viewport.clientHeight - oldH) / 2);
-
-        const centerPageX = (oldScrollLeft + viewport.clientWidth / 2 - oldOffsetX) / oldZoom;
-        const centerPageY = (oldScrollTop + viewport.clientHeight / 2 - oldOffsetY) / oldZoom;
-
-        viewport.scrollLeft = Math.max(0, centerPageX * z + offsetX - viewport.clientWidth / 2);
-        viewport.scrollTop = Math.max(0, centerPageY * z + offsetY - viewport.clientHeight / 2);
-      }}
+      viewport.scrollLeft = Math.max(0, zoomFocusPageX * z + offsetX - viewport.clientWidth / 2);
+      viewport.scrollTop = Math.max(0, zoomFocusPageY * z + offsetY - viewport.clientHeight / 2);
+      programmaticScrollLeft = viewport.scrollLeft;
+      programmaticScrollTop = viewport.scrollTop;
     }}
 
     renderPDFPage(z, true);
@@ -767,6 +766,12 @@ def build_html(page_w, page_h, counts, total, boxes_html, source_pdf_name):
     applyZoom(fit, false);
     viewport.scrollLeft = 0;
     viewport.scrollTop = 0;
+    programmaticScrollLeft = 0;
+    programmaticScrollTop = 0;
+    
+    zoomFocusPageX = PAGE_W / 2;
+    zoomFocusPageY = PAGE_H / 2;
+    
     document.getElementById("fitNotice").textContent = `Fit view: ${{Math.round(fit * 100)}}%`;
   }}
 
@@ -838,6 +843,8 @@ def build_html(page_w, page_h, counts, total, boxes_html, source_pdf_name):
 
     viewport.scrollLeft = Math.max(0, centerX - viewport.clientWidth / 2);
     viewport.scrollTop = Math.max(0, centerY - viewport.clientHeight / 2);
+    programmaticScrollLeft = viewport.scrollLeft;
+    programmaticScrollTop = viewport.scrollTop;
   }}
 
   function renderSelectedCard(el) {{
@@ -875,6 +882,13 @@ def build_html(page_w, page_h, counts, total, boxes_html, source_pdf_name):
     if (selected) selected.classList.remove("selected");
     selected = box;
     selected.classList.add("selected");
+
+    const x = parseFloat(box.getAttribute("x")) || 0;
+    const y = parseFloat(box.getAttribute("y")) || 0;
+    const w = parseFloat(box.getAttribute("width")) || 0;
+    const h = parseFloat(box.getAttribute("height")) || 0;
+    zoomFocusPageX = x + w / 2;
+    zoomFocusPageY = y + h / 2;
 
     if (shouldScroll) scrollToBox(box);
 
@@ -1061,11 +1075,16 @@ def build_html(page_w, page_h, counts, total, boxes_html, source_pdf_name):
     const targetStageX = targetPctX * PAGE_W;
     const targetStageY = targetPctY * PAGE_H;
 
+    zoomFocusPageX = targetStageX;
+    zoomFocusPageY = targetStageY;
+
     const targetScrollLeft = targetStageX * currentZoom + stageLeft - viewport.clientWidth / 2;
     const targetScrollTop = targetStageY * currentZoom + stageTop - viewport.clientHeight / 2;
 
     viewport.scrollLeft = Math.max(0, targetScrollLeft);
     viewport.scrollTop = Math.max(0, targetScrollTop);
+    programmaticScrollLeft = viewport.scrollLeft;
+    programmaticScrollTop = viewport.scrollTop;
   }}
 
   let isDraggingMinimap = false;
@@ -1092,7 +1111,16 @@ def build_html(page_w, page_h, counts, total, boxes_html, source_pdf_name):
   }});
   window.addEventListener("resize", () => {{
     updateMinimap();
-    handleScroll();
+    
+    const offsetX = stage.offsetLeft;
+    const offsetY = stage.offsetTop;
+    zoomFocusPageX = (viewport.scrollLeft + viewport.clientWidth / 2 - offsetX) / currentZoom;
+    zoomFocusPageY = (viewport.scrollTop + viewport.clientHeight / 2 - offsetY) / currentZoom;
+    
+    programmaticScrollLeft = viewport.scrollLeft;
+    programmaticScrollTop = viewport.scrollTop;
+
+    renderPDFPage(currentZoom);
   }});
 </script>
 </body>

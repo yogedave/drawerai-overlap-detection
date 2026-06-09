@@ -20,7 +20,10 @@ Thumbs.db
 
 # Project-specific local files
 input/
-output/
+output/*
+!output/text_crops_all_electrical_normalized/
+output/text_crops_all_electrical_normalized/*
+!output/text_crops_all_electrical_normalized/lmh_upload_process_ui.html
 storage/lmh_uploads/
 storage/lmh_jobs/
 backups/

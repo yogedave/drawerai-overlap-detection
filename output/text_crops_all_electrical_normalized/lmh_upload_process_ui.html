@@ -1,0 +1,749 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>DrawerAI Label Readability Review</title>
+<style>
+  :root {
+    --bg: #f4f6f8;
+    --card: #ffffff;
+    --text: #1f2937;
+    --muted: #6b7280;
+    --border: #d1d5db;
+    --blue: #2563eb;
+    --blue-dark: #1d4ed8;
+    --red: #dc2626;
+    --orange: #f59e0b;
+    --green: #16a34a;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+    background: linear-gradient(135deg, #eef2ff 0%, #f8fafc 45%, #f4f6f8 100%);
+    color: var(--text);
+  }
+
+  .page {
+    min-height: 100vh;
+    display: grid;
+    grid-template-columns: 420px 1fr;
+  }
+
+  .left {
+    background: #0f172a;
+    color: white;
+    padding: 42px 36px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  .brand {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .badge {
+    width: fit-content;
+    padding: 7px 10px;
+    border-radius: 999px;
+    background: rgba(37, 99, 235, 0.22);
+    border: 1px solid rgba(147, 197, 253, 0.35);
+    font-size: 13px;
+    color: #bfdbfe;
+  }
+
+  h1 {
+    font-size: 34px;
+    line-height: 1.1;
+    margin: 0;
+    letter-spacing: -0.03em;
+  }
+
+  .subtitle {
+    color: #cbd5e1;
+    font-size: 15px;
+    line-height: 1.6;
+  }
+
+  .steps {
+    display: grid;
+    gap: 16px;
+    margin-top: 36px;
+  }
+
+  .step {
+    display: grid;
+    grid-template-columns: 28px 1fr;
+    gap: 12px;
+    color: #dbeafe;
+    font-size: 14px;
+  }
+
+  .step-num {
+    height: 28px;
+    width: 28px;
+    border-radius: 50%;
+    background: rgba(255,255,255,0.12);
+    display: grid;
+    place-items: center;
+    font-weight: 700;
+  }
+
+  .footer-note {
+    color: #94a3b8;
+    font-size: 12px;
+    line-height: 1.5;
+  }
+
+  .right {
+    padding: 42px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .panel {
+    width: min(880px, 100%);
+    background: var(--card);
+    border: 1px solid rgba(209, 213, 219, 0.8);
+    border-radius: 24px;
+    box-shadow: 0 24px 70px rgba(15, 23, 42, 0.14);
+    overflow: hidden;
+  }
+
+  .panel-header {
+    padding: 24px 28px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .panel-title {
+    font-size: 20px;
+    font-weight: 750;
+  }
+
+  .status-pill {
+    font-size: 13px;
+    padding: 6px 10px;
+    border-radius: 999px;
+    background: #eff6ff;
+    color: #1d4ed8;
+    border: 1px solid #bfdbfe;
+  }
+
+  .panel-body {
+    padding: 28px;
+  }
+
+  .upload-zone {
+    border: 2px dashed #cbd5e1;
+    border-radius: 20px;
+    padding: 34px;
+    text-align: center;
+    background: #f8fafc;
+    transition: 0.18s ease;
+  }
+
+  .upload-zone.dragover {
+    border-color: var(--blue);
+    background: #eff6ff;
+  }
+
+  .upload-icon {
+    font-size: 42px;
+    margin-bottom: 12px;
+  }
+
+  .upload-title {
+    font-size: 19px;
+    font-weight: 700;
+    margin-bottom: 6px;
+  }
+
+  .upload-help {
+    color: var(--muted);
+    font-size: 14px;
+  }
+
+  input[type="file"] {
+    display: none;
+  }
+
+  .file-card {
+    margin-top: 18px;
+    padding: 14px 16px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    background: white;
+  }
+
+  .file-name {
+    font-weight: 650;
+  }
+
+  .file-meta {
+    color: var(--muted);
+    font-size: 13px;
+    margin-top: 3px;
+  }
+
+  .actions {
+    margin-top: 24px;
+    display: flex;
+    justify-content: flex-end;
+    gap: 12px;
+  }
+
+  button {
+    border: 0;
+    border-radius: 12px;
+    padding: 11px 16px;
+    font-weight: 700;
+    cursor: pointer;
+    font-size: 14px;
+  }
+
+  .btn-secondary {
+    background: #f3f4f6;
+    color: #111827;
+    border: 1px solid #d1d5db;
+  }
+
+  .btn-primary {
+    background: var(--blue);
+    color: white;
+  }
+
+  .btn-primary:hover {
+    background: var(--blue-dark);
+  }
+
+  .btn-primary:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .processing {
+    display: none;
+  }
+
+  .progress-wrap {
+    margin-top: 12px;
+  }
+
+  .progress-track {
+    height: 14px;
+    border-radius: 999px;
+    background: #e5e7eb;
+    overflow: hidden;
+  }
+
+  .progress-bar {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, #2563eb, #06b6d4);
+    transition: width 0.3s ease;
+  }
+
+  .progress-meta {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 10px;
+    color: var(--muted);
+    font-size: 14px;
+  }
+
+  .stage-list {
+    margin-top: 24px;
+    display: grid;
+    gap: 10px;
+  }
+
+  .stage {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: #fff;
+  }
+
+  .dot {
+    height: 12px;
+    width: 12px;
+    border-radius: 50%;
+    background: #cbd5e1;
+  }
+
+  .stage.active .dot {
+    background: var(--blue);
+    box-shadow: 0 0 0 5px rgba(37,99,235,0.12);
+  }
+
+  .stage.done .dot {
+    background: var(--green);
+  }
+
+  .stage-title {
+    font-weight: 700;
+  }
+
+  .stage-desc {
+    color: var(--muted);
+    font-size: 13px;
+    margin-top: 2px;
+  }
+
+  .complete {
+    display: none;
+  }
+
+  .summary-grid {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 14px;
+    margin-top: 22px;
+  }
+
+  .metric {
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 16px;
+    background: #fff;
+  }
+
+  .metric-value {
+    font-size: 26px;
+    font-weight: 800;
+    line-height: 1;
+  }
+
+  .metric-label {
+    margin-top: 7px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+
+  .red { color: var(--red); }
+  .orange { color: var(--orange); }
+  .green { color: var(--green); }
+
+  .hidden {
+    display: none !important;
+  }
+
+  .btn-clear-cache {
+    background: rgba(239, 68, 68, 0.1);
+    border: 1px solid rgba(239, 68, 68, 0.35);
+    color: #fca5a5;
+    width: 100%;
+    margin-bottom: 20px;
+    padding: 12px;
+    font-weight: 700;
+    font-size: 14px;
+    border-radius: 12px;
+    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    cursor: pointer;
+  }
+
+  .btn-clear-cache:hover {
+    background: rgba(239, 68, 68, 0.25);
+    border-color: rgba(239, 68, 68, 0.6);
+    color: #fee2e2;
+  }
+
+  .btn-clear-cache:active {
+    transform: scale(0.98);
+  }
+
+  @media (max-width: 980px) {
+    .page {
+      grid-template-columns: 1fr;
+    }
+    .left {
+      padding: 28px;
+    }
+    .right {
+      padding: 24px;
+    }
+    .summary-grid {
+      grid-template-columns: repeat(3, 1fr);
+    }
+  }
+</style>
+</head>
+<body>
+  <div class="page">
+    <aside class="left">
+      <div>
+        <div class="brand">
+          <div class="badge">Electrical Drawing AI Review</div>
+          <h1>DrawerAI Label Readability Review</h1>
+          <div class="subtitle">
+            Upload an electrical PDF, process label readability, then review High and Medium obstruction risks on a full interactive drawing.
+          </div>
+        </div>
+
+        <div class="steps">
+          <div class="step"><div class="step-num">1</div><div><strong>Upload PDF</strong><br/>Select electrical drawing sheet.</div></div>
+          <div class="step"><div class="step-num">2</div><div><strong>Process labels</strong><br/>Run text extraction and LMH scoring.</div></div>
+          <div class="step"><div class="step-num">3</div><div><strong>Review issues</strong><br/>Inspect High/Medium labels on the drawing.</div></div>
+        </div>
+      </div>
+
+      <div style="width: 100%;">
+        <button class="btn-clear-cache" onclick="confirmClearStorage()">
+          <span>🗑️</span> Clear Cache / Jobs
+        </button>
+      </div>
+
+      <div class="footer-note">
+        Current prototype uses the processed local sample output. Next step will wire this UI to the real backend pipeline command.
+      </div>
+    </aside>
+
+    <main class="right">
+      <section class="panel">
+        <div class="panel-header">
+          <div class="panel-title" id="panelTitle">Upload Drawing</div>
+          <div class="status-pill" id="statusPill">Ready</div>
+        </div>
+
+        <div class="panel-body">
+          <div id="uploadState">
+            <label class="upload-zone" id="dropZone" for="fileInput">
+              <div class="upload-icon">📄</div>
+              <div class="upload-title">Drop electrical PDF here or click to browse</div>
+              <div class="upload-help">PDF only. For now, this UI opens the already processed sample review after processing.</div>
+              <input id="fileInput" type="file" accept="application/pdf,.pdf" />
+            </label>
+
+            <div class="file-card" id="fileCard">
+              <div>
+                <div class="file-name" id="fileName"></div>
+                <div class="file-meta" id="fileMeta"></div>
+              </div>
+              <button class="btn-secondary" onclick="clearFile()">Remove</button>
+            </div>
+
+            <div class="actions">
+              <button class="btn-primary" id="processBtn" disabled onclick="startProcessing()">Process Drawing</button>
+            </div>
+          </div>
+
+          <div id="processingState" class="processing">
+            <h2 style="margin-top:0">Processing electrical drawing...</h2>
+            <div class="progress-wrap">
+              <div class="progress-track"><div class="progress-bar" id="progressBar"></div></div>
+              <div class="progress-meta">
+                <span id="progressText">0%</span>
+                <span>Elapsed: <strong id="elapsedTime">00:00</strong></span>
+              </div>
+            </div>
+
+            <div class="stage-list">
+              <div class="stage" id="stage1"><div class="dot"></div><div><div class="stage-title">Uploading PDF</div><div class="stage-desc">Saving drawing for processing.</div></div></div>
+              <div class="stage" id="stage2"><div class="dot"></div><div><div class="stage-title">Rendering page</div><div class="stage-desc">Preparing drawing view.</div></div></div>
+              <div class="stage" id="stage3"><div class="dot"></div><div><div class="stage-title">Extracting electrical labels</div><div class="stage-desc">Finding text labels and crop regions.</div></div></div>
+              <div class="stage" id="stage4"><div class="dot"></div><div><div class="stage-title">Running LMH readability scoring</div><div class="stage-desc">Classifying Low / Medium / High obstruction risk.</div></div></div>
+              <div class="stage" id="stage5"><div class="dot"></div><div><div class="stage-title">Preparing review viewer</div><div class="stage-desc">Building interactive SVG overlay.</div></div></div>
+            </div>
+          </div>
+
+          <div id="completeState" class="complete">
+            <h2 style="margin-top:0">Processing complete</h2>
+            <p style="color:var(--muted); margin-top:6px;">
+              Review output is ready. Open the interactive drawing review to inspect High and Medium labels.
+            </p>
+
+            <div class="summary-grid">
+              <div class="metric"><div class="metric-value" id="totalTime">--</div><div class="metric-label">Total time</div></div>
+              <div class="metric"><div class="metric-value" style="color: #4b5563;" id="totalProcessed">--</div><div class="metric-label">Total Processed</div></div>
+              <div class="metric"><div class="metric-value" id="totalLabels">--</div><div class="metric-label">Obstructed Labels</div></div>
+              <div class="metric"><div class="metric-value red" id="highLabels">--</div><div class="metric-label">High</div></div>
+              <div class="metric"><div class="metric-value orange" id="mediumLabels">--</div><div class="metric-label">Medium</div></div>
+              <div class="metric"><div class="metric-value green" id="lowLabels">--</div><div class="metric-label">Low</div></div>
+            </div>
+
+            <div class="actions">
+              <button class="btn-secondary" onclick="resetFlow()">Process another PDF</button>
+              <button class="btn-primary" onclick="openReview()">Open Review</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+<script>
+  const fileInput = document.getElementById("fileInput");
+  const dropZone = document.getElementById("dropZone");
+  const fileCard = document.getElementById("fileCard");
+  const fileName = document.getElementById("fileName");
+  const fileMeta = document.getElementById("fileMeta");
+  const processBtn = document.getElementById("processBtn");
+
+  let selectedFile = null;
+  let timer = null;
+  let startTime = null;
+
+  function formatBytes(bytes) {
+    if (!bytes) return "0 B";
+    const units = ["B", "KB", "MB", "GB"];
+    let size = bytes;
+    let unit = 0;
+    while (size >= 1024 && unit < units.length - 1) {
+      size /= 1024;
+      unit++;
+    }
+    return `${size.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
+  }
+
+  function formatTime(seconds) {
+    const m = Math.floor(seconds / 60).toString().padStart(2, "0");
+    const s = Math.floor(seconds % 60).toString().padStart(2, "0");
+    return `${m}:${s}`;
+  }
+
+  function setFile(file) {
+    if (!file) return;
+    selectedFile = file;
+    fileName.textContent = file.name;
+    fileMeta.textContent = `${formatBytes(file.size)} • PDF selected`;
+    fileCard.style.display = "flex";
+    processBtn.disabled = false;
+  }
+
+  function clearFile() {
+    selectedFile = null;
+    fileInput.value = "";
+    fileCard.style.display = "none";
+    processBtn.disabled = true;
+  }
+
+  fileInput.addEventListener("change", e => {
+    setFile(e.target.files[0]);
+  });
+
+  ["dragenter", "dragover"].forEach(evt => {
+    dropZone.addEventListener(evt, e => {
+      e.preventDefault();
+      dropZone.classList.add("dragover");
+    });
+  });
+
+  ["dragleave", "drop"].forEach(evt => {
+    dropZone.addEventListener(evt, e => {
+      e.preventDefault();
+      dropZone.classList.remove("dragover");
+    });
+  });
+
+  dropZone.addEventListener("drop", e => {
+    const file = e.dataTransfer.files[0];
+    setFile(file);
+  });
+
+  function setStage(activeIndex) {
+    for (let i = 1; i <= 5; i++) {
+      const el = document.getElementById(`stage${i}`);
+      el.classList.remove("active", "done");
+      if (i < activeIndex) el.classList.add("done");
+      if (i === activeIndex) el.classList.add("active");
+    }
+  }
+
+  async function startProcessing() {
+    if (!selectedFile) {
+      alert("Please select a PDF first.");
+      return;
+    }
+
+    document.getElementById("uploadState").style.display = "none";
+    document.getElementById("processingState").style.display = "block";
+    document.getElementById("panelTitle").textContent = "Processing";
+    document.getElementById("statusPill").textContent = "Uploading";
+
+    const progressBar = document.getElementById("progressBar");
+    const progressText = document.getElementById("progressText");
+    const elapsedTime = document.getElementById("elapsedTime");
+
+    startTime = Date.now();
+
+    timer = setInterval(() => {
+      const elapsed = (Date.now() - startTime) / 1000;
+      elapsedTime.textContent = formatTime(elapsed);
+    }, 300);
+
+    try {
+      setStage(1);
+
+      const formData = new FormData();
+      formData.append("file", selectedFile);
+
+      const uploadResponse = await fetch("/api/upload", {
+        method: "POST",
+        body: formData
+      });
+
+      if (!uploadResponse.ok) {
+        const err = await uploadResponse.json().catch(() => ({}));
+        throw new Error(err.error || "Upload failed");
+      }
+
+      const uploadData = await uploadResponse.json();
+
+      document.getElementById("statusPill").textContent = "Queued";
+
+      const processResponse = await fetch(`/api/process/${uploadData.file_id}`, {
+        method: "POST"
+      });
+
+      if (!processResponse.ok) {
+        const err = await processResponse.json().catch(() => ({}));
+        throw new Error(err.error || "Process start failed");
+      }
+
+      const processData = await processResponse.json();
+      pollJobStatus(processData.job_id);
+
+    } catch (error) {
+      clearInterval(timer);
+      document.getElementById("statusPill").textContent = "Error";
+      alert(error.message || "Processing failed");
+      resetFlow();
+    }
+  }
+
+  async function pollJobStatus(jobId) {
+    const progressBar = document.getElementById("progressBar");
+    const progressText = document.getElementById("progressText");
+
+    const poll = setInterval(async () => {
+      try {
+        const response = await fetch(`/api/status/${jobId}`);
+
+        if (!response.ok) {
+          throw new Error("Could not read job status");
+        }
+
+        const job = await response.json();
+
+        const progress = Number(job.progress || 0);
+        progressBar.style.width = progress + "%";
+        progressText.textContent = Math.round(progress) + "%";
+
+        document.getElementById("statusPill").textContent =
+          job.status === "done" ? "Complete" :
+          job.status === "error" ? "Error" :
+          "Running";
+
+        if (job.stage === "uploading_pdf") setStage(1);
+        else if (job.stage === "rendering_page") setStage(2);
+        else if (job.stage === "extracting_labels") setStage(3);
+        else if (job.stage === "scoring_lmh") setStage(4);
+        else if (job.stage === "preparing_review") setStage(5);
+
+        if (job.status === "done") {
+          clearInterval(poll);
+          clearInterval(timer);
+          finishProcessing(job.elapsed_seconds || 0, job.summary || {});
+        }
+
+        if (job.status === "error") {
+          clearInterval(poll);
+          clearInterval(timer);
+          document.getElementById("statusPill").textContent = "Error";
+          alert(job.error || "Processing failed");
+          resetFlow();
+        }
+
+      } catch (error) {
+        clearInterval(poll);
+        clearInterval(timer);
+        document.getElementById("statusPill").textContent = "Error";
+        alert(error.message || "Status polling failed");
+        resetFlow();
+      }
+    }, 600);
+  }
+
+  let activeReviewUrl = "/review";
+
+  function finishProcessing(elapsed, summary) {
+    for (let i = 1; i <= 5; i++) {
+      const el = document.getElementById(`stage${i}`);
+      el.classList.remove("active");
+      el.classList.add("done");
+    }
+
+    setTimeout(() => {
+      document.getElementById("processingState").style.display = "none";
+      document.getElementById("completeState").style.display = "block";
+      document.getElementById("panelTitle").textContent = "Results Ready";
+      document.getElementById("statusPill").textContent = "Complete";
+      document.getElementById("totalTime").textContent = formatTime(elapsed);
+
+      // Populate backend metrics dynamically!
+      document.getElementById("totalProcessed").textContent = summary.total_processed !== undefined ? summary.total_processed : "--";
+      document.getElementById("totalLabels").textContent = summary.labels_total !== undefined ? summary.labels_total : "--";
+      document.getElementById("highLabels").textContent = summary.high !== undefined ? summary.high : "--";
+      document.getElementById("mediumLabels").textContent = summary.medium !== undefined ? summary.medium : "--";
+      document.getElementById("lowLabels").textContent = summary.low !== undefined ? summary.low : "--";
+
+      // Set correct review URL
+      if (summary.review_url) {
+        activeReviewUrl = summary.review_url;
+      }
+    }, 500);
+  }
+
+  function openReview() {
+    window.open(activeReviewUrl, "_blank");
+  }
+
+  function resetFlow() {
+    clearFile();
+    document.getElementById("completeState").style.display = "none";
+    document.getElementById("uploadState").style.display = "block";
+    document.getElementById("panelTitle").textContent = "Upload Drawing";
+    document.getElementById("statusPill").textContent = "Ready";
+  }
+
+  async function confirmClearStorage() {
+    if (!confirm("Are you sure you want to delete all processed jobs and uploaded files? This action cannot be undone.")) {
+      return;
+    }
+    
+    try {
+      const response = await fetch("/api/clear-storage", { method: "POST" });
+      if (!response.ok) {
+        const err = await response.json().catch(() => ({}));
+        throw new Error(err.message || "Failed to clear cache");
+      }
+      
+      const resData = await response.json();
+      alert("Storage cleared successfully.");
+      resetFlow();
+    } catch (error) {
+      alert("Error: " + error.message);
+    }
+  }
+</script>
+</body>
+</html>

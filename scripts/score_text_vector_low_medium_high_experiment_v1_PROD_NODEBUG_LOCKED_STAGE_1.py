@@ -1173,9 +1173,9 @@ def worker_score_label_chunk(args):
         scores["predicted"] = high_result["final_predicted"]
         scores["reason"] = high_result["final_reason"]
         
-        # Ignore if prediction is low/medium and text length is less than 3
+        # Ignore if prediction is low/medium and text length is less than or equal to 3
         clean_txt = (row["text"] or "").strip()
-        if scores["predicted"] in {"low", "medium"} and len(clean_txt) < 3:
+        if scores["predicted"] in {"low", "medium"} and len(clean_txt) <= 3:
             scores["predicted"] = "ignored"
             scores["reason"] = "short_text_ignored"
 

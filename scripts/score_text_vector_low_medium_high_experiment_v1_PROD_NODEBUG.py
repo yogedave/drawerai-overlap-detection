@@ -485,7 +485,7 @@ def raster_colored_contact_score(page, contact):
 
 
 
-def classify_high_candidate(row, scores):
+def classify_high_candidate(row, scores, text_overlap_ratio=0.0):
     """
     High V2 layer.
 
@@ -621,6 +621,9 @@ def classify_high_candidate(row, scores):
     elif raster_core >= 75 and contact_score >= 80:
         high_reason = "B4_severe_colored_core_pollution"
 
+    elif text_overlap_ratio >= 0.35 and (raster_core >= 30 or raster_core_dark >= 0.15):
+        high_reason = "B5_severe_text_to_text_overlap_high"
+
     elif (
         unique_bands >= 3
         and band_score >= 95
@@ -703,7 +706,7 @@ def classify_high_candidate(row, scores):
 
 
 
-def score_low_medium(objects, page, text_rect, core, orientation, subtype, text="", index=None):
+def score_low_medium(objects, page, text_rect, core, orientation, subtype, text="", index=None, text_overlap_ratio=0.0):
     contact = medium_contact_rect(text_rect, orientation)
     near = expand_rect(text_rect, text_rect.width * 0.7 + 10, text_rect.height * 1.4 + 10)
     core_area = max(1.0, rect_area(core))
@@ -823,6 +826,7 @@ def score_low_medium(objects, page, text_rect, core, orientation, subtype, text=
         and contact_line_count == 0
         and contact_curve_count == 0
         and contact_rect_count_filtered == 0
+        and text_overlap_ratio < 0.08
     ):
         raster_colored_core_score_value = 0.0
         raster_core_dark_density = 0.0
@@ -956,6 +960,9 @@ def score_low_medium(objects, page, text_rect, core, orientation, subtype, text=
         elif raster_colored_core_score_value >= 32:
             predicted = "medium"
             reason = "raster_colored_core_medium_rescue"
+        elif text_overlap_ratio >= 0.08:
+            predicted = "medium"
+            reason = "text_to_text_overlap_medium"
         else:
             predicted = "low"
             reason = "readable_or_nearby_geometry_low"
@@ -1047,13 +1054,14 @@ def score_low_medium(objects, page, text_rect, core, orientation, subtype, text=
     )
 
     if (
-        is_clean_colored_text 
+        (is_clean_colored_text 
         or is_core_clean_white 
         or is_outline_box 
         or is_clean_short_label 
         or is_absolute_clean_short_label
         or is_absolute_clean_other_label
-        or is_clean_bold_title_label
+        or is_clean_bold_title_label)
+        and text_overlap_ratio < 0.08
     ):
         predicted = "ignored"
         reason = "ignored_no_meaningful_overlap"
@@ -1181,9 +1189,10 @@ def worker_score_label_chunk(args):
             subtype=row["subtype"],
             text=row["text"],
             index=idx,
+            text_overlap_ratio=row.get("text_overlap_ratio", 0.0),
         )
         
-        high_result = classify_high_candidate(row, scores)
+        high_result = classify_high_candidate(row, scores, text_overlap_ratio=row.get("text_overlap_ratio", 0.0))
         
         scores["predicted"] = high_result["final_predicted"]
         scores["reason"] = high_result["final_reason"]
@@ -1232,6 +1241,7 @@ def worker_score_label_chunk(args):
             "contact_rect_count": scores["contact_rect_count"],
             "contact_overlap_ratio_total": scores["contact_overlap_ratio_total"],
             "contact_score": scores["contact_score"],
+            "text_overlap_ratio": row.get("text_overlap_ratio", 0.0),
             "crop_file": row["crop_file"],
             "debug_image_obstruction": row["debug_image_obstruction"],
             "debug_image_render_diff": row["debug_image_render_diff"],
@@ -1263,6 +1273,11 @@ def main():
     vector_cache = {}
     grid_cache = {}
 
+    manifest_by_page = {}
+    for m in manifest:
+        p = int(m["page"])
+        manifest_by_page.setdefault(p, []).append(m)
+
     all_tasks = []
     print("Pre-processing vector objects and grid indexing page-by-page...")
     for idx in TEST_INDICES:
@@ -1292,6 +1307,29 @@ def main():
             grid_cache[page_no] = build_grid_index(vector_cache[page_no], page, cols=cols, rows=rows)
             print(f"Page {page_no} vectors pre-processed in {time.time() - t0:.2f}s ({num_objs} objects, grid={cols}x{rows})")
             
+        # Compute text-to-text overlap ratio
+        x0, y0, x1, y1 = item["bbox"]
+        label_area = (x1 - x0) * (y1 - y0)
+        max_overlap_ratio = 0.0
+        
+        for m in manifest_by_page.get(page_no, []):
+            if int(m["index"]) == idx:
+                continue
+            ox0, oy0, ox1, oy1 = m["bbox"]
+            
+            ix0 = max(x0, ox0)
+            iy0 = max(y0, oy0)
+            ix1 = min(x1, ox1)
+            iy1 = min(y1, oy1)
+            
+            if ix1 > ix0 and iy1 > iy0:
+                inter_area = (ix1 - ix0) * (iy1 - iy0)
+                overlap_ratio = inter_area / label_area if label_area > 0 else 0.0
+                if overlap_ratio > max_overlap_ratio:
+                    max_overlap_ratio = overlap_ratio
+                    
+        candidates[idx]["text_overlap_ratio"] = max_overlap_ratio
+
         text_rect = fitz.Rect(item["bbox"])
         near = expand_rect(text_rect, text_rect.width * 0.7 + 10, text_rect.height * 1.4 + 10)
         filtered_objects = query_grid_index(grid_cache[page_no], near)

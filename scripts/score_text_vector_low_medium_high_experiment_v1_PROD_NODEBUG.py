@@ -404,6 +404,7 @@ def raster_colored_core_score(page, text_rect, core):
         return {
             "raster_core_colored_density": 0.0,
             "raster_core_dark_density": 0.0,
+            "raster_core_gray_density": 0.0,
             "raster_colored_core_score": 0.0,
         }
 
@@ -414,6 +415,7 @@ def raster_colored_core_score(page, text_rect, core):
         return {
             "raster_core_colored_density": 0.0,
             "raster_core_dark_density": 0.0,
+            "raster_core_gray_density": 0.0,
             "raster_colored_core_score": 0.0,
         }
 
@@ -424,15 +426,18 @@ def raster_colored_core_score(page, text_rect, core):
 
     colored = (color_spread > 60) & not_white
     dark = (r < 95) & (g < 95) & (b < 95)
+    gray = not_white & (~colored) & (~dark)
 
     colored_density = float(colored.mean())
     dark_density = float(dark.mean())
+    gray_density = float(gray.mean())
 
     score = clamp(colored_density * 260)
 
     return {
         "raster_core_colored_density": round(colored_density, 5),
         "raster_core_dark_density": round(dark_density, 5),
+        "raster_core_gray_density": round(gray_density, 5),
         "raster_colored_core_score": round(score, 2),
     }
 
@@ -831,9 +836,11 @@ def score_low_medium(objects, page, text_rect, core, orientation, subtype, text=
         raster_colored_core_score_value = 0.0
         raster_core_dark_density = 0.0
         raster_core_colored_density = 0.0
+        raster_core_gray_density = 0.0
         raster_scores = {
             "raster_core_colored_density": 0.0,
             "raster_core_dark_density": 0.0,
+            "raster_core_gray_density": 0.0,
             "raster_colored_core_score": 0.0,
         }
 
@@ -848,6 +855,7 @@ def score_low_medium(objects, page, text_rect, core, orientation, subtype, text=
         raster_colored_core_score_value = raster_scores["raster_colored_core_score"]
         raster_core_dark_density = raster_scores["raster_core_dark_density"]
         raster_core_colored_density = raster_scores["raster_core_colored_density"]
+        raster_core_gray_density = raster_scores.get("raster_core_gray_density", 0.0)
 
         raster_contact_scores = raster_colored_contact_score(page, contact)
         raster_colored_contact_score_value = raster_contact_scores["raster_colored_contact_score"]
@@ -904,6 +912,18 @@ def score_low_medium(objects, page, text_rect, core, orientation, subtype, text=
         elif raster_colored_core_score_value >= 38 and has_real_band and band_score >= 55:
             predicted = "medium"
             reason = "long_conduit_raster_colored_core_plus_band_medium"
+        elif thick_band_count >= 1 and has_real_band:
+            predicted = "medium"
+            reason = "long_conduit_thick_band_medium"
+        elif text_overlap_ratio >= 0.35:
+            predicted = "medium"
+            reason = "long_conduit_text_overlap_medium"
+        elif raster_core_gray_density >= 0.20:
+            predicted = "medium"
+            reason = "long_conduit_gray_core_obstruction_medium"
+        elif raster_core_dark_density >= 0.42 and has_real_band:
+            predicted = "medium"
+            reason = "long_conduit_dark_core_obstruction_medium"
         else:
             predicted = "low"
             reason = "long_conduit_protected_low"
@@ -1230,6 +1250,7 @@ def worker_score_label_chunk(args):
             "nearby_score": scores["nearby_score"],
             "raster_core_colored_density": scores["raster_core_colored_density"],
             "raster_core_dark_density": scores["raster_core_dark_density"],
+            "raster_core_gray_density": scores.get("raster_core_gray_density", 0.0),
             "raster_colored_core_score": scores["raster_colored_core_score"],
             "raster_contact_colored_density": scores["raster_contact_colored_density"],
             "raster_contact_dark_density": scores["raster_contact_dark_density"],

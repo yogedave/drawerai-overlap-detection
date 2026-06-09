@@ -23,6 +23,7 @@ import numpy
 if getattr(sys, 'frozen', False):
     # PyInstaller temporary extraction folder
     BUNDLE_ROOT = Path(sys._MEIPASS)
+    ROOT = BUNDLE_ROOT
     OUTPUT_ROOT = BUNDLE_ROOT / "output" / "text_crops_all_electrical_normalized"
     # Persistent storage folder next to the executable
     EXE_DIR = Path(sys.executable).resolve().parent

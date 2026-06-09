@@ -88,11 +88,14 @@ def main():
     print(f"Normalized PDF: {normalized_pdf}")
     print(f"normalize_pdf completed in {timings['normalize_pdf']} seconds")
 
+    if getattr(sys, 'frozen', False):
+        export_cmd = [sys.executable, "--export-crops"]
+    else:
+        export_cmd = [sys.executable, "scripts/export_text_crops.py"]
+
     run_step(
         "export_text_crops",
-        [
-            sys.executable,
-            "scripts/export_text_crops.py",
+        export_cmd + [
             "--pdf",
             str(normalized_pdf),
             "--out-dir",
@@ -119,17 +122,23 @@ def main():
     #     timings,
     # )
 
+    if getattr(sys, 'frozen', False):
+        bundle_dir = Path(sys._MEIPASS)
+        lmh_script_path = bundle_dir / "scripts" / "score_text_vector_low_medium_high_experiment_v1_PROD_NODEBUG.py"
+        scoring_cmd = [sys.executable, "--run-lmh"]
+    else:
+        lmh_script_path = Path("scripts/score_text_vector_low_medium_high_experiment_v1_PROD_NODEBUG.py")
+        scoring_cmd = [sys.executable, "scripts/run_lmh_on_job_labels.py"]
+
     run_step(
         "lmh_scoring",
-        [
-            sys.executable,
-            "scripts/run_lmh_on_job_labels.py",
+        scoring_cmd + [
             "--root",
             str(job_dir),
             "--pdf",
             str(normalized_pdf),
             "--lmh-script",
-            "scripts/score_text_vector_low_medium_high_experiment_v1_PROD_NODEBUG.py",
+            str(lmh_script_path),
         ],
         timings,
     )
@@ -140,11 +149,14 @@ def main():
 
     review_html = job_dir / "lmh_interactive_fullpage_review.html"
 
+    if getattr(sys, 'frozen', False):
+        review_cmd = [sys.executable, "--create-review"]
+    else:
+        review_cmd = [sys.executable, "scripts/create_lmh_interactive_fullpage_review_job.py"]
+
     run_step(
         "review_html_generation",
-        [
-            sys.executable,
-            "scripts/create_lmh_interactive_fullpage_review_job.py",
+        review_cmd + [
             "--pdf",
             str(normalized_pdf),
             "--scores-csv",

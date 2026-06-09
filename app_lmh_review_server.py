@@ -12,11 +12,27 @@ from fastapi import FastAPI, UploadFile, File
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+# Force PyInstaller to bundle libraries used by dynamically executed scripts
+import fitz
+import PIL
+import PIL.Image
+import PIL.ImageDraw
+import numpy
 
-ROOT = Path(__file__).resolve().parent
-OUTPUT_ROOT = ROOT / "output" / "text_crops_all_electrical_normalized"
-UPLOAD_DIR = ROOT / "storage" / "lmh_uploads"
-JOB_DIR = ROOT / "storage" / "lmh_jobs"
+# Handle path resolutions based on frozen/compiled state
+if getattr(sys, 'frozen', False):
+    # PyInstaller temporary extraction folder
+    BUNDLE_ROOT = Path(sys._MEIPASS)
+    OUTPUT_ROOT = BUNDLE_ROOT / "output" / "text_crops_all_electrical_normalized"
+    # Persistent storage folder next to the executable
+    EXE_DIR = Path(sys.executable).resolve().parent
+    UPLOAD_DIR = EXE_DIR / "storage" / "lmh_uploads"
+    JOB_DIR = EXE_DIR / "storage" / "lmh_jobs"
+else:
+    ROOT = Path(__file__).resolve().parent
+    OUTPUT_ROOT = ROOT / "output" / "text_crops_all_electrical_normalized"
+    UPLOAD_DIR = ROOT / "storage" / "lmh_uploads"
+    JOB_DIR = ROOT / "storage" / "lmh_jobs"
 
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 JOB_DIR.mkdir(parents=True, exist_ok=True)
@@ -145,16 +161,30 @@ def run_processing_job(job_id: str, file_id: str):
 
     pdf_path = Path(upload["saved_path"])
 
-    cmd = [
-        sys.executable,
-        str(ROOT / "scripts" / "run_lmh_pipeline_for_pdf.py"),
-        "--pdf",
-        str(pdf_path),
-        "--job-id",
-        job_id,
-        "--crop-dpi",
-        "150",
-    ]
+    if getattr(sys, 'frozen', False):
+        cmd = [
+            sys.executable,
+            "--pipeline",
+            "--pdf",
+            str(pdf_path),
+            "--job-id",
+            job_id,
+            "--crop-dpi",
+            "150",
+        ]
+        cwd_dir = str(EXE_DIR)
+    else:
+        cmd = [
+            sys.executable,
+            str(ROOT / "scripts" / "run_lmh_pipeline_for_pdf.py"),
+            "--pdf",
+            str(pdf_path),
+            "--job-id",
+            job_id,
+            "--crop-dpi",
+            "150",
+        ]
+        cwd_dir = str(ROOT)
 
     jobs[job_id].update({
         "status": "running",
@@ -168,7 +198,7 @@ def run_processing_job(job_id: str, file_id: str):
     try:
         process = subprocess.Popen(
             cmd,
-            cwd=str(ROOT),
+            cwd=cwd_dir,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -311,6 +341,35 @@ def job_status(job_id: str):
     return job
 
 
+@app.post("/api/clear-storage")
+def clear_storage():
+    try:
+        # Clear uploads directory content
+        for item in UPLOAD_DIR.iterdir():
+            if item.is_file() or item.is_symlink():
+                item.unlink()
+            elif item.is_dir():
+                shutil.rmtree(item)
+
+        # Clear jobs directory content
+        for item in JOB_DIR.iterdir():
+            if item.is_file() or item.is_symlink():
+                item.unlink()
+            elif item.is_dir():
+                shutil.rmtree(item)
+
+        # Reset in-memory dictionaries
+        jobs.clear()
+        uploads.clear()
+
+        return {"status": "success", "message": "Storage cache cleared successfully."}
+    except Exception as e:
+        return JSONResponse(
+            {"status": "error", "message": f"Failed to clear storage: {str(e)}"},
+            status_code=500,
+        )
+
+
 app.mount(
     "/output/text_crops_all_electrical_normalized",
     StaticFiles(directory=str(OUTPUT_ROOT)),
@@ -328,3 +387,30 @@ app.mount(
     StaticFiles(directory=str(JOB_DIR)),
     name="lmh_jobs",
 )
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "--pipeline":
+        import scripts.run_lmh_pipeline_for_pdf as pipeline
+        sys.argv = [sys.argv[0]] + sys.argv[2:]
+        pipeline.main()
+    elif len(sys.argv) > 1 and sys.argv[1] == "--export-crops":
+        import scripts.export_text_crops as export_crops
+        sys.argv = [sys.argv[0]] + sys.argv[2:]
+        export_crops.main()
+    elif len(sys.argv) > 1 and sys.argv[1] == "--run-lmh":
+        import scripts.run_lmh_on_job_labels as run_lmh
+        sys.argv = [sys.argv[0]] + sys.argv[2:]
+        run_lmh.main()
+    elif len(sys.argv) > 1 and sys.argv[1] == "--create-review":
+        import scripts.create_lmh_interactive_fullpage_review_job as create_review
+        sys.argv = [sys.argv[0]] + sys.argv[2:]
+        create_review.main()
+    elif len(sys.argv) > 2 and sys.argv[1] == "--run-script":
+        script_path = Path(sys.argv[2])
+        script_code = script_path.read_text(encoding="utf-8")
+        sys.argv = [sys.argv[0]] + sys.argv[3:]
+        exec(script_code, globals(), globals())
+    else:
+        import uvicorn
+        uvicorn.run("app_lmh_review_server:app", host="127.0.0.1", port=8000)

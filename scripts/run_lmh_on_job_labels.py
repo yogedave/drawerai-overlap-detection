@@ -246,7 +246,10 @@ def main():
 
     try:
         print("Running job all-label LMH scoring...")
-        subprocess.run([sys.executable, str(temp_script)], check=True)
+        if getattr(sys, 'frozen', False):
+            subprocess.run([sys.executable, "--run-script", str(temp_script)], check=True)
+        else:
+            subprocess.run([sys.executable, str(temp_script)], check=True)
     finally:
         restore_ground_truth(gt_path, backup)
 

@@ -2,6 +2,9 @@ import argparse
 import html
 import json
 import re
+import math
+import concurrent.futures
+import multiprocessing
 from pathlib import Path
 
 import fitz
@@ -53,10 +56,6 @@ def extract_text_spans(page, page_number):
                 visible_rect = rect & page.rect
                 if visible_rect.is_empty or visible_rect.width <= 1 or visible_rect.height <= 1:
                     continue
-
-                # Old static regex filter backup:
-                # if not ELECTRICAL_TEXT_RE.search(text):
-                #     continue
 
                 spans.append({
                     "page": page_number,
@@ -185,6 +184,50 @@ code {{
     html_path.write_text(html_text, encoding="utf-8")
 
 
+def worker_export_chunk(args):
+    chunk_tasks, pdf_path_str, out_dir_str, dpi, padding_pt, write_images = args
+    pdf = fitz.open(pdf_path_str)
+    crops_dir = Path(out_dir_str) / "crops"
+    
+    manifest_chunk = []
+    for idx, span in chunk_tasks:
+        rect = fitz.Rect(span["bbox"])
+        page = pdf[span["page"] - 1]
+        
+        crop_rect = fitz.Rect(
+            rect.x0 - padding_pt,
+            rect.y0 - padding_pt,
+            rect.x1 + padding_pt,
+            rect.y1 + padding_pt,
+        )
+        crop_rect = crop_rect & page.rect
+        filename = f"{idx:04d}_{safe_name(span['text'])}.png"
+
+        if write_images:
+            img, _ = render_crop(
+                page=page,
+                bbox=span["bbox"],
+                dpi=dpi,
+                padding_pt=padding_pt,
+            )
+            crop_path = crops_dir / filename
+            img.save(crop_path, compress_level=1)
+
+        manifest_chunk.append({
+            "index": idx,
+            "page": span["page"],
+            "text": span["text"],
+            "bbox": span["bbox"],
+            "crop_bbox": [round(v, 3) for v in crop_rect],
+            "crop_file": f"crops/{filename}",
+            "font": span["font"],
+            "size": span["size"],
+        })
+        
+    pdf.close()
+    return manifest_chunk
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--pdf", required=True)
@@ -192,12 +235,14 @@ def main():
     parser.add_argument("--dpi", type=int, default=300)
     parser.add_argument("--padding-pt", type=float, default=18)
     parser.add_argument("--limit", type=int, default=300)
+    parser.add_argument("--write-images", action="store_true", default=False)
     args = parser.parse_args()
 
     pdf_path = Path(args.pdf)
     out_dir = Path(args.out_dir)
     crops_dir = out_dir / "crops"
-    crops_dir.mkdir(parents=True, exist_ok=True)
+    if args.write_images:
+        crops_dir.mkdir(parents=True, exist_ok=True)
 
     doc = fitz.open(pdf_path)
 
@@ -211,44 +256,56 @@ def main():
     if args.limit > 0:
         all_spans = all_spans[:args.limit]
 
-    manifest = []
-
-    for idx, span in enumerate(all_spans, start=1):
-        page = doc[span["page"] - 1]
-        img, crop_rect = render_crop(
-            page=page,
-            bbox=span["bbox"],
-            dpi=args.dpi,
-            padding_pt=args.padding_pt,
-        )
-
-        filename = f"{idx:04d}_{safe_name(span['text'])}.png"
-        crop_path = crops_dir / filename
-        img.save(crop_path, compress_level=1)
-
-        manifest.append({
-            "index": idx,
-            "page": span["page"],
-            "text": span["text"],
-            "bbox": span["bbox"],
-            "crop_bbox": [round(v, 3) for v in crop_rect],
-            "crop_file": f"crops/{filename}",
-            "font": span["font"],
-            "size": span["size"],
-        })
-
     doc.close()
+
+    tasks = list(enumerate(all_spans, start=1))
+    
+    cpu_cores = multiprocessing.cpu_count()
+    num_workers = min(cpu_cores, 8) if cpu_cores >= 4 else cpu_cores
+    
+    chunk_size = math.ceil(len(tasks) / num_workers)
+    chunks = [tasks[i:i + chunk_size] for i in range(0, len(tasks), chunk_size)]
+    chunks = [c for c in chunks if c]
+    actual_workers = len(chunks)
+
+    print(f"Exporting {len(tasks)} text crops using {actual_workers} parallel workers...")
+    
+    pool_inputs = [
+        (chunk, str(pdf_path), str(out_dir), args.dpi, args.padding_pt, args.write_images)
+        for chunk in chunks
+    ]
+
+    manifest = []
+    with concurrent.futures.ProcessPoolExecutor(max_workers=actual_workers) as executor:
+        futures = {
+            executor.submit(worker_export_chunk, pool_input): i
+            for i, pool_input in enumerate(pool_inputs)
+        }
+        for future in concurrent.futures.as_completed(futures):
+            try:
+                res = future.result()
+                manifest.extend(res)
+            except Exception as e:
+                print(f"Error in worker process: {e}")
+                raise
+
+    manifest.sort(key=lambda m: m["index"])
 
     manifest_path = out_dir / "text_crops_manifest.json"
     html_path = out_dir / "text_crops_index.html"
 
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    build_html(manifest, html_path)
+    
+    if args.write_images:
+        build_html(manifest, html_path)
+    else:
+        html_path.write_text("<!doctype html><html><body><h1>Crops rendering disabled</h1></body></html>", encoding="utf-8")
 
     print(f"Matched electrical text spans: {len(all_spans)}")
     print(f"Manifest written to: {manifest_path}")
-    print(f"HTML review written to: {html_path}")
-    print(f"Crops folder: {crops_dir}")
+    if args.write_images:
+        print(f"HTML review written to: {html_path}")
+        print(f"Crops folder: {crops_dir}")
 
 
 if __name__ == "__main__":

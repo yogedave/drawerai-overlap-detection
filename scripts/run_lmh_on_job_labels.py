@@ -94,6 +94,39 @@ def patch_temp_indices(root: Path, lmh_script: Path, indices, pdf_path: Path):
     for old, new in replacements.items():
         text = text.replace(old, new)
 
+    # Reconstruct candidates directly from manifest to run without candidates.csv
+    old_candidates_block = '    with CANDIDATES_CSV.open("r", encoding="utf-8") as f:\n        candidates = {int(r["index"]): r for r in csv.DictReader(f)}'
+    
+    new_candidates_block = """    # Reconstruct candidates directly from manifest to run without candidates.csv
+    import re
+    def text_subtype(text: str):
+        t = text.upper().strip()
+        if '"' in t and "C" in t and "(" in t and ")" in t:
+            return "long_conduit_label"
+        if '"' in t and "C" in t:
+            return "conduit_label"
+        if "-" in t and any(t.startswith(p) for p in ["CL", "NL", "QL", "LL", "NH", "CH", "LH", "LINV", "NTX", "CTX", "CLD"]):
+            return "circuit_panel_label"
+        if re.fullmatch(r"(L\d+-\d+R|5-\d+R)", t):
+            return "device_nema_label"
+        return "other"
+
+    candidates = {}
+    for m in manifest:
+        text_rect = fitz.Rect(m["bbox"])
+        candidates[int(m["index"])] = {
+            "index": int(m["index"]),
+            "text": m["text"],
+            "subtype": text_subtype(m["text"]),
+            "orientation": "vertical" if text_rect.height > text_rect.width * 1.4 else "horizontal",
+            "confidence_level": "ignored",
+            "crop_file": m.get("crop_file", ""),
+            "debug_image_obstruction": "",
+            "debug_image_render_diff": "",
+        }"""
+        
+    text = text.replace(old_candidates_block, new_candidates_block)
+
     old_ok_block = '''        ok = (
             (r["expected"] == "low" and r["predicted"] in ["low", "ignored"])
             or (r["expected"] == "medium" and r["predicted"] == "medium")
@@ -101,6 +134,18 @@ def patch_temp_indices(root: Path, lmh_script: Path, indices, pdf_path: Path):
         )'''
 
     text = text.replace(old_ok_block, "        ok = True")
+
+    # Disable verbose print in temp script to speed up subprocess stdout reading
+    old_print_block = """        print(
+            f"{'OK' if ok else 'MISS'} #{r['index']} | "
+            f"expected={r['expected']:<5} predicted={r['predicted']:<7} "
+            f"current={str(r['current_level']):<7} "
+            f"bands={r['unique_crossing_band_count']:<3} "
+            f"bandScore={r['band_score']:<6} "
+            f"shapeScore={r['compact_shape_score']:<6} "
+            f"text={r['text']}"
+        )"""
+    text = text.replace(old_print_block, "        pass")
 
     temp_script.write_text(text, encoding="utf-8")
     return temp_script

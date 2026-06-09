@@ -107,16 +107,17 @@ def main():
         timings,
     )
 
-    run_step(
-        "candidate_generation",
-        [
-            sys.executable,
-            "scripts/run_all_electrical_pipeline.py",
-            "--input-dir",
-            str(job_dir),
-        ],
-        timings,
-    )
+    # Skip candidate_generation since it is redundant and not needed by scoring anymore.
+    # run_step(
+    #     "candidate_generation",
+    #     [
+    #         sys.executable,
+    #         "scripts/run_all_electrical_pipeline.py",
+    #         "--input-dir",
+    #         str(job_dir),
+    #     ],
+    #     timings,
+    # )
 
     run_step(
         "lmh_scoring",
@@ -132,6 +133,10 @@ def main():
         ],
         timings,
     )
+
+    # Copy files to preserve output structure and backwards compatibility
+    shutil.copy2(job_dir / "all_electrical_lmh_scores.csv", job_dir / "all_electrical_candidates.csv")
+    shutil.copy2(job_dir / "all_electrical_lmh_scores.json", job_dir / "all_electrical_candidates.json")
 
     review_html = job_dir / "lmh_interactive_fullpage_review.html"
 

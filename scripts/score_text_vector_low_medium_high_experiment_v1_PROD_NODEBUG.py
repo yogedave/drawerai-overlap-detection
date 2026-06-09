@@ -2,6 +2,7 @@ import csv
 import html
 import json
 import math
+import time
 from pathlib import Path
 
 import fitz
@@ -718,6 +719,7 @@ def score_low_medium(objects, page, text_rect, core, orientation, subtype, text=
     contact_curve_count = 0
     contact_colored_curve_count = 0
     contact_rect_count = 0
+    contact_rect_count_filtered = 0
     contact_overlap_ratio_total = 0.0
 
     for obj in objects:
@@ -757,6 +759,8 @@ def score_low_medium(objects, page, text_rect, core, orientation, subtype, text=
             if contact_overlap > 0:
                 contact_rect_count += 1
                 contact_overlap_ratio_total += contact_overlap / contact_area
+                if obj["rect"].width < 200.0 or obj["rect"].height < 200.0:
+                    contact_rect_count_filtered += 1
 
             if core_overlap <= 0:
                 continue
@@ -813,13 +817,36 @@ def score_low_medium(objects, page, text_rect, core, orientation, subtype, text=
 
     nearby_score = clamp(min(nearby_count, 40) * 1.1)
 
-    raster_scores = raster_colored_core_score(page, text_rect, core)
-    raster_colored_core_score_value = raster_scores["raster_colored_core_score"]
-    raster_core_dark_density = raster_scores["raster_core_dark_density"]
-    raster_core_colored_density = raster_scores["raster_core_colored_density"]
+    if (
+        unique_band_count == 0
+        and compact_shape_count == 0
+        and contact_line_count == 0
+        and contact_curve_count == 0
+        and contact_rect_count_filtered == 0
+    ):
+        raster_colored_core_score_value = 0.0
+        raster_core_dark_density = 0.0
+        raster_core_colored_density = 0.0
+        raster_scores = {
+            "raster_core_colored_density": 0.0,
+            "raster_core_dark_density": 0.0,
+            "raster_colored_core_score": 0.0,
+        }
 
-    raster_contact_scores = raster_colored_contact_score(page, contact)
-    raster_colored_contact_score_value = raster_contact_scores["raster_colored_contact_score"]
+        raster_colored_contact_score_value = 0.0
+        raster_contact_scores = {
+            "raster_contact_colored_density": 0.0,
+            "raster_contact_dark_density": 0.0,
+            "raster_colored_contact_score": 0.0,
+        }
+    else:
+        raster_scores = raster_colored_core_score(page, text_rect, core)
+        raster_colored_core_score_value = raster_scores["raster_colored_core_score"]
+        raster_core_dark_density = raster_scores["raster_core_dark_density"]
+        raster_core_colored_density = raster_scores["raster_core_colored_density"]
+
+        raster_contact_scores = raster_colored_contact_score(page, contact)
+        raster_colored_contact_score_value = raster_contact_scores["raster_colored_contact_score"]
 
     contact_overlap_ratio_total = min(0.35, contact_overlap_ratio_total)
 
@@ -1132,28 +1159,18 @@ def worker_score_label_chunk(args):
     chunk_tasks, pdf_path_str, manifest_by_idx, candidates = args
     
     pdf = fitz.open(pdf_path_str)
-    
-    vector_cache = {}
-    grid_cache = {}
     out_rows = []
     
-    for idx, expected, expected_reason in chunk_tasks:
+    for idx, expected, expected_reason, filtered_objects in chunk_tasks:
         item = manifest_by_idx[idx]
         row = candidates[idx]
         
         page_no = int(item["page"])
         page = pdf[page_no - 1]
         
-        if page_no not in vector_cache:
-            vector_cache[page_no] = extract_vector_objects(page)
-            grid_cache[page_no] = build_grid_index(vector_cache[page_no], page)
-            
         text_rect = fitz.Rect(item["bbox"])
         orientation = row.get("orientation") or ("vertical" if text_rect.height > text_rect.width * 1.4 else "horizontal")
         core = core_rect(text_rect, orientation)
-        
-        near = expand_rect(text_rect, text_rect.width * 0.7 + 10, text_rect.height * 1.4 + 10)
-        filtered_objects = query_grid_index(grid_cache[page_no], near)
         
         scores = score_low_medium(
             objects=filtered_objects,
@@ -1241,13 +1258,47 @@ def main():
     cpu_cores = multiprocessing.cpu_count()
     num_workers = min(cpu_cores, 8) if cpu_cores >= 4 else cpu_cores
 
+    # Pre-extract vector drawings and build grid index per page in parent process
+    pdf = fitz.open(PDF_PATH)
+    vector_cache = {}
+    grid_cache = {}
+
     all_tasks = []
+    print("Pre-processing vector objects and grid indexing page-by-page...")
     for idx in TEST_INDICES:
         if idx not in manifest_by_idx:
             raise RuntimeError(f"Missing manifest index #{idx}")
         if idx not in candidates:
             raise RuntimeError(f"Missing candidate index #{idx}")
-        all_tasks.append((idx, gt[idx]["expected"], gt[idx]["reason"]))
+            
+        item = manifest_by_idx[idx]
+        page_no = int(item["page"])
+        
+        if page_no not in vector_cache:
+            t0 = time.time()
+            page = pdf[page_no - 1]
+            print(f"Loading drawings for page {page_no}...")
+            vector_cache[page_no] = extract_vector_objects(page)
+            print(f"Building grid index for page {page_no}...")
+            
+            num_objs = len(vector_cache[page_no])
+            if num_objs > 1000000:
+                cols = rows = 300
+            elif num_objs > 200000:
+                cols = rows = 150
+            else:
+                cols = rows = 60
+                
+            grid_cache[page_no] = build_grid_index(vector_cache[page_no], page, cols=cols, rows=rows)
+            print(f"Page {page_no} vectors pre-processed in {time.time() - t0:.2f}s ({num_objs} objects, grid={cols}x{rows})")
+            
+        text_rect = fitz.Rect(item["bbox"])
+        near = expand_rect(text_rect, text_rect.width * 0.7 + 10, text_rect.height * 1.4 + 10)
+        filtered_objects = query_grid_index(grid_cache[page_no], near)
+        
+        all_tasks.append((idx, gt[idx]["expected"], gt[idx]["reason"], filtered_objects))
+        
+    pdf.close()
 
     chunk_size = math.ceil(len(all_tasks) / num_workers)
     chunks = [all_tasks[i:i + chunk_size] for i in range(0, len(all_tasks), chunk_size)]

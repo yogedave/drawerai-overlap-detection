@@ -414,4 +414,4 @@ if __name__ == "__main__":
         exec(script_code, globals(), globals())
     else:
         import uvicorn
-        uvicorn.run("app_lmh_review_server:app", host="127.0.0.1", port=8000)
+        uvicorn.run(app, host="127.0.0.1", port=8000)

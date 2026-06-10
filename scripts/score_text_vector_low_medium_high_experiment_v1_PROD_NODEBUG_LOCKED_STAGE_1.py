@@ -1263,31 +1263,38 @@ def main():
     chunks = [c for c in chunks if c]
     actual_workers = len(chunks)
 
-    print(f"Running chunked parallel scoring with {actual_workers} workers for {len(all_tasks)} labels...")
-
-    pool_inputs = [
-        (chunk, str(PDF_PATH), manifest_by_idx, candidates)
-        for chunk in chunks
-    ]
-
     out_rows = []
-    with concurrent.futures.ProcessPoolExecutor(max_workers=actual_workers) as executor:
-        futures = {
-            executor.submit(worker_score_label_chunk, pool_input): i
-            for i, pool_input in enumerate(pool_inputs)
-        }
-        
+    if getattr(sys, 'frozen', False) or actual_workers <= 1:
+        print("Running sequential scoring in a single process (frozen environment fallback)...")
         completed = 0
-        for future in concurrent.futures.as_completed(futures):
-            chunk_idx = futures[future]
+        for chunk in chunks:
             try:
-                chunk_results = future.result()
+                chunk_results = worker_score_label_chunk((chunk, str(PDF_PATH), manifest_by_idx, candidates))
                 out_rows.extend(chunk_results)
                 completed += 1
-                print(f"Finished worker chunk {completed}/{actual_workers} ({len(chunk_results)} labels scored)...")
+                print(f"Finished chunk {completed}/{actual_workers} ({len(chunk_results)} labels scored)...")
             except Exception as e:
-                print(f"Error scoring chunk #{chunk_idx}: {e}")
+                print(f"Error scoring chunk #{completed}: {e}")
                 raise
+    else:
+        print(f"Running chunked parallel scoring with {actual_workers} workers for {len(all_tasks)} labels...")
+        with concurrent.futures.ProcessPoolExecutor(max_workers=actual_workers) as executor:
+            futures = {
+                executor.submit(worker_score_label_chunk, pool_input): i
+                for i, pool_input in enumerate(pool_inputs)
+            }
+            
+            completed = 0
+            for future in concurrent.futures.as_completed(futures):
+                chunk_idx = futures[future]
+                try:
+                    chunk_results = future.result()
+                    out_rows.extend(chunk_results)
+                    completed += 1
+                    print(f"Finished worker chunk {completed}/{actual_workers} ({len(chunk_results)} labels scored)...")
+                except Exception as e:
+                    print(f"Error scoring chunk #{chunk_idx}: {e}")
+                    raise
 
     out_rows.sort(key=lambda r: r["index"])
 

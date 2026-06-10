@@ -6,6 +6,7 @@ import math
 import concurrent.futures
 import multiprocessing
 from pathlib import Path
+import sys
 
 import fitz
 from PIL import Image, ImageDraw
@@ -268,26 +269,37 @@ def main():
     chunks = [c for c in chunks if c]
     actual_workers = len(chunks)
 
-    print(f"Exporting {len(tasks)} text crops using {actual_workers} parallel workers...")
-    
-    pool_inputs = [
-        (chunk, str(pdf_path), str(out_dir), args.dpi, args.padding_pt, args.write_images)
-        for chunk in chunks
-    ]
-
     manifest = []
-    with concurrent.futures.ProcessPoolExecutor(max_workers=actual_workers) as executor:
-        futures = {
-            executor.submit(worker_export_chunk, pool_input): i
-            for i, pool_input in enumerate(pool_inputs)
-        }
-        for future in concurrent.futures.as_completed(futures):
+    if getattr(sys, 'frozen', False) or actual_workers <= 1:
+        print("Running sequential crop exporting in a single process (frozen environment fallback)...")
+        completed = 0
+        for chunk in chunks:
             try:
-                res = future.result()
+                res = worker_export_chunk((chunk, str(pdf_path), str(out_dir), args.dpi, args.padding_pt, args.write_images))
                 manifest.extend(res)
+                completed += 1
+                print(f"Finished crop exporting chunk {completed}/{actual_workers}...")
             except Exception as e:
-                print(f"Error in worker process: {e}")
+                print(f"Error in crop exporting chunk #{completed}: {e}")
                 raise
+    else:
+        print(f"Exporting {len(tasks)} text crops using {actual_workers} parallel workers...")
+        pool_inputs = [
+            (chunk, str(pdf_path), str(out_dir), args.dpi, args.padding_pt, args.write_images)
+            for chunk in chunks
+        ]
+        with concurrent.futures.ProcessPoolExecutor(max_workers=actual_workers) as executor:
+            futures = {
+                executor.submit(worker_export_chunk, pool_input): i
+                for i, pool_input in enumerate(pool_inputs)
+            }
+            for future in concurrent.futures.as_completed(futures):
+                try:
+                    res = future.result()
+                    manifest.extend(res)
+                except Exception as e:
+                    print(f"Error in worker process: {e}")
+                    raise
 
     manifest.sort(key=lambda m: m["index"])
 

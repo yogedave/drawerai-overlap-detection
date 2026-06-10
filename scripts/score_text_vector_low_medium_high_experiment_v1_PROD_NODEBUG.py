@@ -1386,6 +1386,10 @@ def main():
                 raise
     else:
         print(f"Running chunked parallel scoring with {actual_workers} workers for {len(all_tasks)} labels...")
+        pool_inputs = [
+            (chunk, str(PDF_PATH), manifest_by_idx, candidates)
+            for chunk in chunks
+        ]
         with concurrent.futures.ProcessPoolExecutor(max_workers=actual_workers) as executor:
             futures = {
                 executor.submit(worker_score_label_chunk, pool_input): i

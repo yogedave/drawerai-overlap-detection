@@ -456,6 +456,10 @@
               </div>
             </div>
 
+            <!-- Console Log Output -->
+            <div style="margin-top: 15px; margin-bottom: 5px; font-size: 13px; font-weight: 700; color: var(--muted); text-align: left;">Pipeline Log Output:</div>
+            <div id="logConsole" style="padding: 12px; height: 180px; overflow-y: auto; background: #0f172a; color: #38bdf8; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; border-radius: 10px; border: 1px solid #334155; text-align: left; white-space: pre-wrap; line-height: 1.5; box-shadow: inset 0 2px 4px rgba(0,0,0,0.2);">Waiting for logs...</div>
+
             <div class="stage-list">
               <div class="stage" id="stage1"><div class="dot"></div><div><div class="stage-title">Uploading PDF</div><div class="stage-desc">Saving drawing for processing.</div></div></div>
               <div class="stage" id="stage2"><div class="dot"></div><div><div class="stage-title">Rendering page</div><div class="stage-desc">Preparing drawing view.</div></div></div>
@@ -578,6 +582,7 @@
     document.getElementById("processingState").style.display = "block";
     document.getElementById("panelTitle").textContent = "Processing";
     document.getElementById("statusPill").textContent = "Uploading";
+    document.getElementById("logConsole").textContent = "Uploading file and initializing pipeline...";
 
     const progressBar = document.getElementById("progressBar");
     const progressText = document.getElementById("progressText");
@@ -643,6 +648,13 @@
         }
 
         const job = await response.json();
+
+        // Render real-time logs in console
+        if (job.logs && job.logs.length > 0) {
+          const logConsole = document.getElementById("logConsole");
+          logConsole.textContent = job.logs.join("\n");
+          logConsole.scrollTop = logConsole.scrollHeight;
+        }
 
         const progress = Number(job.progress || 0);
         progressBar.style.width = progress + "%";

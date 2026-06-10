@@ -310,5 +310,8 @@ def main():
 
 if __name__ == "__main__":
     import multiprocessing
+    import sys
     multiprocessing.freeze_support()
+    if getattr(sys, 'frozen', False):
+        multiprocessing.set_executable(sys.executable)
     main()

@@ -391,6 +391,8 @@ app.mount(
 
 
 if __name__ == "__main__":
+    import multiprocessing
+    multiprocessing.freeze_support()
     if len(sys.argv) > 1 and sys.argv[1] == "--pipeline":
         import scripts.run_lmh_pipeline_for_pdf as pipeline
         sys.argv = [sys.argv[0]] + sys.argv[2:]

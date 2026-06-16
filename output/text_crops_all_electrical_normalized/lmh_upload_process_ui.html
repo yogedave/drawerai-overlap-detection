@@ -343,6 +343,35 @@
     display: none !important;
   }
 
+  .btn-calc-nav {
+    background: rgba(37, 99, 235, 0.15);
+    border: 1px solid rgba(37, 99, 235, 0.4);
+    color: #93c5fd;
+    width: 100%;
+    margin-bottom: 12px;
+    padding: 12px;
+    font-weight: 700;
+    font-size: 14px;
+    border-radius: 12px;
+    text-decoration: none;
+    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    cursor: pointer;
+  }
+
+  .btn-calc-nav:hover {
+    background: rgba(37, 99, 235, 0.3);
+    border-color: rgba(37, 99, 235, 0.6);
+    color: #eff6ff;
+  }
+
+  .btn-calc-nav:active {
+    transform: scale(0.98);
+  }
+
   .btn-clear-cache {
     background: rgba(239, 68, 68, 0.1);
     border: 1px solid rgba(239, 68, 68, 0.35);
@@ -407,6 +436,9 @@
       </div>
 
       <div style="width: 100%;">
+        <a class="btn-calc-nav" href="/conduit-calculator" target="_blank">
+          <span>🔌</span> Conduit Calculator
+        </a>
         <button class="btn-clear-cache" onclick="confirmClearStorage()">
           <span>🗑️</span> Clear Cache / Jobs
         </button>

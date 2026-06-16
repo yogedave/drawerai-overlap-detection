@@ -58,6 +58,20 @@ def home():
     )
 
 
+@app.get("/conduit-calculator")
+def conduit_calculator():
+    calc_path = OUTPUT_ROOT / "conduit_calculator.html"
+    if not calc_path.exists():
+        return JSONResponse(
+            {"error": f"Calculator file not found: {calc_path}"},
+            status_code=404,
+        )
+    return FileResponse(
+        calc_path,
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+    )
+
+
 @app.get("/review")
 def review_latest_sample_fallback():
     """

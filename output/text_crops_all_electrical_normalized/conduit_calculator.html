@@ -1,0 +1,840 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>DrawerAI Conduit Fill Calculator</title>
+<style>
+  :root {
+    --bg: #f4f6f8;
+    --card: #ffffff;
+    --text: #1f2937;
+    --text-light: #f3f4f6;
+    --muted: #6b7280;
+    --border: #e5e7eb;
+    --blue: #2563eb;
+    --blue-dark: #1d4ed8;
+    --red: #dc2626;
+    --orange: #d97706;
+    --green: #16a34a;
+    --slate: #0f172a;
+    --slate-border: #334155;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: linear-gradient(135deg, #eef2ff 0%, #f8fafc 45%, #f4f6f8 100%);
+    color: var(--text);
+    min-height: 100vh;
+  }
+
+  .container {
+    max-width: 1280px;
+    margin: 0 auto;
+    padding: 32px 24px;
+  }
+
+  .header {
+    margin-bottom: 24px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .title-group h1 {
+    font-size: 28px;
+    font-weight: 800;
+    margin: 0 0 6px 0;
+    letter-spacing: -0.025em;
+  }
+
+  .title-group p {
+    color: var(--muted);
+    margin: 0;
+    font-size: 14px;
+  }
+
+  .btn-back {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    text-decoration: none;
+    color: var(--text);
+    font-weight: 700;
+    padding: 8px 16px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--card);
+    font-size: 13px;
+    transition: all 0.15s ease;
+  }
+
+  .btn-back:hover {
+    background: #f9fafb;
+    border-color: #d1d5db;
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: 1.3fr 1fr;
+    gap: 32px;
+  }
+
+  @media (max-width: 992px) {
+    .grid {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  /* Left Panel: Form */
+  .panel-form {
+    background: var(--card);
+    border: 1px solid rgba(209, 213, 219, 0.8);
+    border-radius: 20px;
+    box-shadow: 0 10px 30px rgba(15, 23, 42, 0.05);
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  /* Mode Switcher Tabs */
+  .mode-switch {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    background: #f1f5f9;
+    padding: 4px;
+    border-radius: 12px;
+    border: 1px solid #e2e8f0;
+  }
+
+  .mode-btn {
+    border: 0;
+    padding: 10px 0;
+    font-weight: 700;
+    font-size: 14px;
+    border-radius: 8px;
+    cursor: pointer;
+    background: transparent;
+    color: #64748b;
+    transition: all 0.2s ease;
+    text-align: center;
+  }
+
+  .mode-btn.active {
+    background: var(--card);
+    color: var(--text);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  }
+
+  /* Input fields layout */
+  .conduit-row {
+    display: grid;
+    grid-template-columns: 80px 1fr 1fr;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .conduit-row label {
+    font-weight: 700;
+    font-size: 14px;
+  }
+
+  select, input {
+    width: 100%;
+    padding: 10px 14px;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    font-size: 14px;
+    background-color: var(--card);
+    outline: none;
+    transition: border-color 0.15s ease;
+  }
+
+  select:focus, input:focus {
+    border-color: var(--blue);
+  }
+
+  .section-title {
+    font-size: 16px;
+    font-weight: 750;
+    margin-top: 10px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 8px;
+  }
+
+  /* Dynamic Wires Table List */
+  .wire-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .wire-card {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 14px 16px;
+    position: relative;
+    display: grid;
+    grid-template-columns: 32px 1fr 1fr 100px 32px;
+    gap: 12px;
+    align-items: center;
+  }
+
+  .wire-num {
+    height: 24px;
+    width: 24px;
+    border-radius: 50%;
+    background: var(--slate);
+    color: white;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .wire-dimension {
+    grid-column: 2 / span 3;
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: -8px;
+    font-weight: 500;
+  }
+
+  .btn-remove-row {
+    background: transparent;
+    border: 0;
+    color: #94a3b8;
+    cursor: pointer;
+    font-size: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4px;
+    border-radius: 6px;
+    transition: all 0.15s ease;
+  }
+
+  .btn-remove-row:hover {
+    background: #fee2e2;
+    color: var(--red);
+  }
+
+  /* List Actions */
+  .list-actions {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 8px;
+  }
+
+  .btn-secondary {
+    border: 1px solid #cbd5e1;
+    background: var(--card);
+    color: var(--text);
+    padding: 10px 18px;
+    font-weight: 700;
+    border-radius: 10px;
+    cursor: pointer;
+    font-size: 13px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 0.15s ease;
+  }
+
+  .btn-secondary:hover {
+    background: #f8fafc;
+    border-color: #94a3b8;
+  }
+
+  .btn-calculate {
+    background: #854d0e;
+    color: white;
+    padding: 12px 24px;
+    font-weight: 700;
+    border-radius: 12px;
+    border: 0;
+    cursor: pointer;
+    font-size: 14px;
+    transition: all 0.15s ease;
+    box-shadow: 0 4px 12px rgba(133, 77, 14, 0.2);
+  }
+
+  .btn-calculate:hover {
+    background: #713f12;
+  }
+
+  .row-controls {
+    display: flex;
+    gap: 8px;
+  }
+
+  /* Right Panel: Results */
+  .panel-results {
+    background: var(--slate);
+    color: white;
+    border-radius: 20px;
+    padding: 32px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 28px;
+    box-shadow: 0 16px 40px rgba(15, 23, 42, 0.25);
+    border: 1px solid var(--slate-border);
+    position: relative;
+    min-height: 480px;
+  }
+
+  /* Circular Gauge */
+  .gauge-wrap {
+    position: relative;
+    width: 200px;
+    height: 200px;
+  }
+
+  .gauge-svg {
+    transform: rotate(-90deg);
+  }
+
+  .gauge-bg {
+    fill: none;
+    stroke: rgba(255, 255, 255, 0.08);
+    stroke-width: 14;
+  }
+
+  .gauge-fill {
+    fill: none;
+    stroke: var(--blue);
+    stroke-width: 14;
+    stroke-linecap: round;
+    stroke-dasharray: 565.48; /* 2 * PI * 90 */
+    stroke-dashoffset: 565.48;
+    transition: stroke-dashoffset 0.6s cubic-bezier(0.4, 0, 0.2, 1), stroke 0.6s ease;
+  }
+
+  .gauge-text {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    text-align: center;
+  }
+
+  .gauge-val {
+    font-size: 40px;
+    font-weight: 850;
+    line-height: 1;
+    letter-spacing: -0.04em;
+  }
+
+  .gauge-label {
+    font-size: 13px;
+    color: #94a3b8;
+    margin-top: 6px;
+    font-weight: 600;
+  }
+
+  /* Result Cards */
+  .status-badge {
+    padding: 6px 14px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+
+  .status-badge.pass {
+    background: rgba(22, 163, 74, 0.15);
+    color: #4ade80;
+    border: 1px solid rgba(74, 222, 128, 0.35);
+  }
+
+  .status-badge.fail {
+    background: rgba(220, 38, 38, 0.15);
+    color: #f87171;
+    border: 1px solid rgba(248, 113, 113, 0.35);
+  }
+
+  .metrics-card {
+    width: 100%;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--slate-border);
+    border-radius: 16px;
+    padding: 20px;
+    display: grid;
+    gap: 12px;
+  }
+
+  .metric-item {
+    display: flex;
+    justify-content: space-between;
+    font-size: 14px;
+  }
+
+  .metric-item span:first-child {
+    color: #94a3b8;
+  }
+
+  .metric-item span:last-child {
+    font-weight: 700;
+  }
+</style>
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="title-group">
+        <h1>Conduit Fill Calculator</h1>
+        <p>Calculate compliance fill percentages under NEC and Utility standards</p>
+      </div>
+      <a href="/" class="btn-back">
+        <span>←</span> Back to Reviewer
+      </a>
+    </header>
+
+    <div class="grid">
+      <!-- Inputs Column -->
+      <section class="panel-form">
+        <!-- NEC / UTILITY Switcher -->
+        <div class="mode-switch">
+          <button class="mode-btn active" id="modeNec" onclick="setMode('NEC')">NEC</button>
+          <button class="mode-btn" id="modeUtility" onclick="setMode('UTILITY')">UTILITY</button>
+        </div>
+
+        <!-- Conduit Settings -->
+        <div class="conduit-row">
+          <label>Conduit</label>
+          <div>
+            <select id="conduitType" onchange="updateConduitSizes(); calculateFill();">
+              <option value="EMT">EMT</option>
+              <option value="IMC">IMC</option>
+              <option value="RMC">RMC</option>
+              <option value="PVC-40">PVC Sch 40</option>
+              <option value="PVC-80">PVC Sch 80</option>
+            </select>
+          </div>
+          <div>
+            <select id="conduitSize" onchange="calculateFill()">
+              <!-- Populated dynamically -->
+            </select>
+          </div>
+        </div>
+
+        <div class="section-title">Conductors</div>
+
+        <!-- Dynamic Rows Container -->
+        <div class="wire-rows" id="wireRowsContainer">
+          <!-- Populated by JavaScript -->
+        </div>
+
+        <!-- Controls / Actions -->
+        <div class="list-actions">
+          <div class="row-controls">
+            <button class="btn-secondary" onclick="addRow()">
+              <span>+</span> Add Row
+            </button>
+            <button class="btn-secondary" onclick="removeLastRow()">
+              <span>-</span> Remove Row
+            </button>
+          </div>
+          <button class="btn-calculate" onclick="calculateFill()">Calculate</button>
+        </div>
+      </section>
+
+      <!-- Results Column -->
+      <section class="panel-results">
+        <div class="status-badge pass" id="statusBadge">Pass</div>
+
+        <!-- SVG Ring Progress Gauge -->
+        <div class="gauge-wrap">
+          <svg class="gauge-svg" width="200" height="200">
+            <circle class="gauge-bg" cx="100" cy="100" r="90" />
+            <circle class="gauge-fill" id="gaugeCircle" cx="100" cy="100" r="90" />
+          </svg>
+          <div class="gauge-text">
+            <div class="gauge-val" id="fillPercentVal">0%</div>
+            <div class="gauge-label">Conduit Fill</div>
+          </div>
+        </div>
+
+        <!-- Metrics Breakdowns -->
+        <div class="metrics-card">
+          <div class="metric-item">
+            <span>Conduit Type & Size</span>
+            <span id="resConduitSpec">EMT 1/2"</span>
+          </div>
+          <div class="metric-item">
+            <span>Total Wire Count</span>
+            <span id="resTotalWires">0</span>
+          </div>
+          <div class="metric-item">
+            <span>Total Conductor Area</span>
+            <span id="resWireArea">0.0000 in²</span>
+          </div>
+          <div class="metric-item" style="border-bottom: 1px solid var(--slate-border); padding-bottom: 10px; margin-bottom: 10px;">
+            <span>Conduit Internal Area</span>
+            <span id="resConduitArea">0.3040 in²</span>
+          </div>
+          <div class="metric-item">
+            <span>Allowed Fill Limit</span>
+            <span id="resAllowedPercent">40%</span>
+          </div>
+          <div class="metric-item">
+            <span>Allowed Fill Area</span>
+            <span id="resAllowedArea">0.1216 in²</span>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    // Databases
+    const CONDUIT_DB = {
+      "EMT": {
+        "1/2": 0.304,
+        "3/4": 0.533,
+        "1": 0.864,
+        "1-1/4": 1.496,
+        "1-1/2": 2.036,
+        "2": 3.356,
+        "2-1/2": 5.858,
+        "3": 8.846,
+        "3-1/2": 11.545,
+        "4": 14.753
+      },
+      "IMC": {
+        "1/2": 0.304,
+        "3/4": 0.533,
+        "1": 0.864,
+        "1-1/4": 1.498,
+        "1-1/2": 2.036,
+        "2": 3.356,
+        "2-1/2": 4.909,
+        "3": 7.393,
+        "3-1/2": 9.621,
+        "4": 12.566
+      },
+      "RMC": {
+        "1/2": 0.304,
+        "3/4": 0.533,
+        "1": 0.864,
+        "1-1/4": 1.498,
+        "1-1/2": 2.036,
+        "2": 3.356,
+        "2-1/2": 4.789,
+        "3": 7.393,
+        "3-1/2": 9.887,
+        "4": 12.720
+      },
+      "PVC-40": {
+        "1/2": 0.285,
+        "3/4": 0.508,
+        "1": 0.832,
+        "1-1/4": 1.453,
+        "1-1/2": 1.986,
+        "2": 3.291,
+        "2-1/2": 4.695,
+        "3": 7.270,
+        "3-1/2": 9.735,
+        "4": 12.553
+      },
+      "PVC-80": {
+        "1/2": 0.217,
+        "3/4": 0.409,
+        "1": 0.688,
+        "1-1/4": 1.237,
+        "1-1/2": 1.711,
+        "2": 2.873,
+        "2-1/2": 4.120,
+        "3": 6.442,
+        "3-1/2": 8.690,
+        "4": 11.259
+      }
+    };
+
+    const WIRE_DB = {
+      "THHN/THWN": {
+        "14": { area: 0.0097, diameter: 0.111 },
+        "12": { area: 0.0133, diameter: 0.130 },
+        "10": { area: 0.0211, diameter: 0.164 },
+        "8": { area: 0.0366, diameter: 0.216 },
+        "6": { area: 0.0507, diameter: 0.254 },
+        "4": { area: 0.0824, diameter: 0.324 },
+        "3": { area: 0.1087, diameter: 0.372 },
+        "2": { area: 0.1158, diameter: 0.384 },
+        "1": { area: 0.1562, diameter: 0.446 },
+        "1/0": { area: 0.1855, diameter: 0.486 },
+        "2/0": { area: 0.2223, diameter: 0.532 },
+        "3/0": { area: 0.2679, diameter: 0.584 },
+        "4/0": { area: 0.3237, diameter: 0.642 },
+        "250": { area: 0.3970, diameter: 0.711 },
+        "300": { area: 0.4071, diameter: 0.720 },
+        "350": { area: 0.5281, diameter: 0.815 },
+        "400": { area: 0.5216, diameter: 0.800 },
+        "500": { area: 0.7073, diameter: 0.949 },
+        "600": { area: 0.7620, diameter: 0.985 },
+        "750": { area: 0.9076, diameter: 1.075 },
+        "1000": { area: 1.1524, diameter: 1.211 }
+      },
+      "XHHW": {
+        "14": { area: 0.0139, diameter: 0.133 },
+        "12": { area: 0.0181, diameter: 0.152 },
+        "10": { area: 0.0243, diameter: 0.176 },
+        "8": { area: 0.0437, diameter: 0.236 },
+        "6": { area: 0.0590, diameter: 0.274 },
+        "4": { area: 0.0814, diameter: 0.322 },
+        "3": { area: 0.1066, diameter: 0.368 },
+        "2": { area: 0.1146, diameter: 0.382 },
+        "1": { area: 0.1520, diameter: 0.440 },
+        "1/0": { area: 0.1825, diameter: 0.482 },
+        "2/0": { area: 0.2190, diameter: 0.528 },
+        "3/0": { area: 0.2642, diameter: 0.580 },
+        "4/0": { area: 0.3197, diameter: 0.638 },
+        "250": { area: 0.3904, diameter: 0.705 },
+        "300": { area: 0.4015, diameter: 0.715 },
+        "350": { area: 0.4536, diameter: 0.760 },
+        "400": { area: 0.5026, diameter: 0.800 },
+        "500": { area: 0.6984, diameter: 0.943 },
+        "600": { area: 0.7542, diameter: 0.980 },
+        "750": { area: 0.9331, diameter: 1.090 },
+        "1000": { area: 1.1524, diameter: 1.211 }
+      },
+      "THW": {
+        "14": { area: 0.0139, diameter: 0.133 },
+        "12": { area: 0.0181, diameter: 0.152 },
+        "10": { area: 0.0243, diameter: 0.176 },
+        "8": { area: 0.0437, diameter: 0.236 },
+        "6": { area: 0.0726, diameter: 0.304 },
+        "4": { area: 0.0973, diameter: 0.352 },
+        "3": { area: 0.1134, diameter: 0.380 },
+        "2": { area: 0.1333, diameter: 0.412 },
+        "1": { area: 0.1901, diameter: 0.492 },
+        "1/0": { area: 0.2223, diameter: 0.532 },
+        "2/0": { area: 0.2624, diameter: 0.578 },
+        "3/0": { area: 0.3117, diameter: 0.630 },
+        "4/0": { area: 0.3718, diameter: 0.688 },
+        "250": { area: 0.4596, diameter: 0.765 },
+        "300": { area: 0.5281, diameter: 0.820 },
+        "350": { area: 0.5945, diameter: 0.870 },
+        "400": { area: 0.6605, diameter: 0.917 },
+        "500": { area: 0.7901, diameter: 1.003 },
+        "600": { area: 0.9576, diameter: 1.105 },
+        "750": { area: 1.1461, diameter: 1.208 },
+        "1000": { area: 1.4476, diameter: 1.358 }
+      }
+    };
+
+    let currentMode = "NEC";
+    let rowCounter = 0;
+
+    // Initialization
+    window.onload = function() {
+      updateConduitSizes();
+      // Add first row by default
+      addRow();
+    };
+
+    function setMode(mode) {
+      currentMode = mode;
+      document.getElementById("modeNec").classList.toggle("active", mode === "NEC");
+      document.getElementById("modeUtility").classList.toggle("active", mode === "UTILITY");
+      calculateFill();
+    }
+
+    function updateConduitSizes() {
+      const type = document.getElementById("conduitType").value;
+      const sizeSelect = document.getElementById("conduitSize");
+      sizeSelect.innerHTML = "";
+
+      const sizes = Object.keys(CONDUIT_DB[type]);
+      sizes.forEach(sz => {
+        const opt = document.createElement("option");
+        opt.value = sz;
+        opt.textContent = sz + "\"";
+        sizeSelect.appendChild(opt);
+      });
+    }
+
+    function addRow() {
+      rowCounter++;
+      const container = document.getElementById("wireRowsContainer");
+      const card = document.createElement("div");
+      card.className = "wire-card";
+      card.id = "wireCard_" + rowCounter;
+
+      card.innerHTML = `
+        <div class="wire-num">${rowCounter}</div>
+        <div>
+          <select class="wire-type" onchange="updateRowDimensions(${rowCounter}); calculateFill();">
+            <option value="THHN/THWN">THHN/THWN</option>
+            <option value="XHHW">XHHW</option>
+            <option value="THW">THW</option>
+          </select>
+        </div>
+        <div>
+          <select class="wire-size" onchange="updateRowDimensions(${rowCounter}); calculateFill();">
+            <option value="14">14 AWG</option>
+            <option value="12" selected>12 AWG</option>
+            <option value="10">10 AWG</option>
+            <option value="8">8 AWG</option>
+            <option value="6">6 AWG</option>
+            <option value="4">4 AWG</option>
+            <option value="3">3 AWG</option>
+            <option value="2">2 AWG</option>
+            <option value="1">1 AWG</option>
+            <option value="1/0">1/0 AWG</option>
+            <option value="2/0">2/0 AWG</option>
+            <option value="3/0">3/0 AWG</option>
+            <option value="4/0">4/0 AWG</option>
+            <option value="250">250 kcmil</option>
+            <option value="300">300 kcmil</option>
+            <option value="350">350 kcmil</option>
+            <option value="400">400 kcmil</option>
+            <option value="500">500 kcmil</option>
+            <option value="600">600 kcmil</option>
+            <option value="750">750 kcmil</option>
+            <option value="1000">1000 kcmil</option>
+          </select>
+        </div>
+        <div>
+          <input type="number" class="wire-count" min="1" value="1" oninput="calculateFill()" placeholder="No. of wires" />
+        </div>
+        <button class="btn-remove-row" onclick="removeRow(${rowCounter})">✕</button>
+        <div class="wire-dimension" id="wireDim_${rowCounter}">Diameter: 0.130 in | Area: 0.0133 in²</div>
+      `;
+
+      container.appendChild(card);
+      updateRowDimensions(rowCounter);
+      reindexRows();
+      calculateFill();
+    }
+
+    function removeRow(id) {
+      const card = document.getElementById("wireCard_" + id);
+      if (card) {
+        card.remove();
+        reindexRows();
+        calculateFill();
+      }
+    }
+
+    function removeLastRow() {
+      const container = document.getElementById("wireRowsContainer");
+      if (container.children.length > 1) {
+        container.lastElementChild.remove();
+        reindexRows();
+        calculateFill();
+      }
+    }
+
+    function reindexRows() {
+      const container = document.getElementById("wireRowsContainer");
+      Array.from(container.children).forEach((card, idx) => {
+        const numCircle = card.querySelector(".wire-num");
+        numCircle.textContent = idx + 1;
+      });
+    }
+
+    function updateRowDimensions(id) {
+      const card = document.getElementById("wireCard_" + id);
+      if (!card) return;
+
+      const type = card.querySelector(".wire-type").value;
+      const size = card.querySelector(".wire-size").value;
+      const dimDiv = document.getElementById("wireDim_" + id);
+
+      const wireSpec = WIRE_DB[type][size];
+      if (wireSpec) {
+        dimDiv.textContent = `Diameter: ${wireSpec.diameter.toFixed(3)} in | Area: ${wireSpec.area.toFixed(4)} in²`;
+      }
+    }
+
+    function calculateFill() {
+      const type = document.getElementById("conduitType").value;
+      const size = document.getElementById("conduitSize").value;
+      const conduitArea = CONDUIT_DB[type][size] || 0.304;
+
+      const container = document.getElementById("wireRowsContainer");
+      let totalWireArea = 0;
+      let totalWireCount = 0;
+
+      Array.from(container.children).forEach(card => {
+        const wireType = card.querySelector(".wire-type").value;
+        const wireSize = card.querySelector(".wire-size").value;
+        const countVal = parseInt(card.querySelector(".wire-count").value) || 0;
+
+        const spec = WIRE_DB[wireType][wireSize];
+        if (spec && countVal > 0) {
+          totalWireArea += spec.area * countVal;
+          totalWireCount += countVal;
+        }
+      });
+
+      // Calculate fill percent
+      const fillPercent = conduitArea > 0 ? (totalWireArea / conduitArea) * 100 : 0;
+
+      // Determine Allowed Fill percentage limit
+      let allowedPercent = 40;
+      if (currentMode === "NEC") {
+        if (totalWireCount === 1) {
+          allowedPercent = 53;
+        } else if (totalWireCount === 2) {
+          allowedPercent = 31;
+        } else {
+          allowedPercent = 40;
+        }
+      } else {
+        // UTILITY mode
+        allowedPercent = 60;
+      }
+
+      const allowedArea = (allowedPercent / 100) * conduitArea;
+      const pass = fillPercent <= allowedPercent;
+
+      // Update UI elements
+      document.getElementById("fillPercentVal").textContent = fillPercent.toFixed(1) + "%";
+      document.getElementById("resConduitSpec").textContent = `${type} ${size}"`;
+      document.getElementById("resTotalWires").textContent = totalWireCount;
+      document.getElementById("resWireArea").textContent = totalWireArea.toFixed(4) + " in²";
+      document.getElementById("resConduitArea").textContent = conduitArea.toFixed(4) + " in²";
+      document.getElementById("resAllowedPercent").textContent = allowedPercent + "%";
+      document.getElementById("resAllowedArea").textContent = allowedArea.toFixed(4) + " in²";
+
+      // Badge status
+      const badge = document.getElementById("statusBadge");
+      if (pass) {
+        badge.className = "status-badge pass";
+        badge.textContent = "Pass";
+      } else {
+        badge.className = "status-badge fail";
+        badge.textContent = "Fail";
+      }
+
+      // Progress bar ring updates
+      const circle = document.getElementById("gaugeCircle");
+      const r = 90;
+      const circumference = 2 * Math.PI * r; // ~565.48
+      const displayPercent = Math.min(fillPercent, 100);
+      const offset = circumference - (displayPercent / 100) * circumference;
+      circle.style.strokeDashoffset = offset;
+
+      // Color coding of ring
+      if (!pass) {
+        circle.style.stroke = "var(--red)";
+      } else if (fillPercent >= allowedPercent * 0.85) {
+        circle.style.stroke = "var(--orange)";
+      } else {
+        circle.style.stroke = "var(--blue)";
+      }
+    }
+  </script>
+</body>
+</html>

@@ -27,7 +27,7 @@ jobs:
 
     - name: Build with PyInstaller
       run: |
-        pyinstaller --onefile --name "DrawerAI_Label_Review" --collect-all uvicorn --collect-all fastapi --collect-all fitz --collect-all jinja2 --add-data "output/text_crops_all_electrical_normalized;output/text_crops_all_electrical_normalized" --add-data "scripts/score_text_vector_low_medium_high_experiment_v1_PROD_NODEBUG.py;scripts" app_lmh_review_server.py
+        pyinstaller --onefile --name "DrawerAI_Label_Review" --collect-all uvicorn --collect-all fastapi --collect-all fitz --collect-all jinja2 --add-data "ui;ui" --add-data "scripts/score_text_vector_low_medium_high_experiment_v1_PROD_NODEBUG.py;scripts" app_lmh_review_server.py
 
     - name: Upload Build Artifact
       uses: actions/upload-artifact@v4

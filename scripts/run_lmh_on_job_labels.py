@@ -221,7 +221,7 @@ def enrich_bbox_from_manifest(root: Path, rows):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", required=True, help="Job output folder containing text_crops_manifest.json and crops/")
-    parser.add_argument("--lmh-script", default="scripts/score_text_vector_low_medium_high_experiment_v1.py")
+    parser.add_argument("--lmh-script", default="scripts/score_text_vector_low_medium_high_experiment_v1_PROD_NODEBUG.py")
     parser.add_argument("--pdf", required=True, help="Normalized PDF path matching this job manifest/crops")
     args = parser.parse_args()
 

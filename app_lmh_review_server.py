@@ -24,6 +24,7 @@ if getattr(sys, 'frozen', False):
     # PyInstaller temporary extraction folder
     BUNDLE_ROOT = Path(sys._MEIPASS)
     ROOT = BUNDLE_ROOT
+    UI_ROOT = BUNDLE_ROOT / "ui"
     OUTPUT_ROOT = BUNDLE_ROOT / "output" / "text_crops_all_electrical_normalized"
     # Persistent storage folder next to the executable
     EXE_DIR = Path(sys.executable).resolve().parent
@@ -31,12 +32,15 @@ if getattr(sys, 'frozen', False):
     JOB_DIR = EXE_DIR / "storage" / "lmh_jobs"
 else:
     ROOT = Path(__file__).resolve().parent
+    UI_ROOT = ROOT / "ui"
     OUTPUT_ROOT = ROOT / "output" / "text_crops_all_electrical_normalized"
     UPLOAD_DIR = ROOT / "storage" / "lmh_uploads"
     JOB_DIR = ROOT / "storage" / "lmh_jobs"
 
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 JOB_DIR.mkdir(parents=True, exist_ok=True)
+# Generated output folder; created on start because it is not tracked in git.
+OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
 
 app = FastAPI(title="DrawerAI LMH Review Server")
 
@@ -46,7 +50,7 @@ uploads: Dict[str, Dict[str, Any]] = {}
 
 @app.get("/")
 def home():
-    ui_path = OUTPUT_ROOT / "lmh_upload_process_ui.html"
+    ui_path = UI_ROOT / "lmh_upload_process_ui.html"
     if not ui_path.exists():
         return JSONResponse(
             {"error": f"UI file not found: {ui_path}"},
@@ -60,7 +64,7 @@ def home():
 
 @app.get("/conduit-calculator")
 def conduit_calculator():
-    calc_path = OUTPUT_ROOT / "conduit_calculator.html"
+    calc_path = UI_ROOT / "conduit_calculator.html"
     if not calc_path.exists():
         return JSONResponse(
             {"error": f"Calculator file not found: {calc_path}"},

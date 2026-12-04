@@ -32,9 +32,9 @@ Open `http://127.0.0.1:8000`, upload the synthetic PDF, start processing, then o
 2. `scripts/export_text_crops.py` extracts text spans and their page coordinates, then writes a manifest.
 3. `scripts/run_lmh_on_job_labels.py` runs the current scoring script, `scripts/score_text_vector_low_medium_high_experiment_v1_PROD_NODEBUG.py`. The rules combine text overlap, vector crossings/contact, shapes, and raster evidence, with guards to reduce noisy flags.
 4. `scripts/create_lmh_interactive_fullpage_review_job.py` produces a page-level review with colored boxes and details for findings. Structured CSV and JSON allow inspection beyond the UI.
-5. `app_lmh_review_server.py` provides the local upload, background processing, status, and review endpoints. The HTML upload interface is in `output/text_crops_all_electrical_normalized/`.
+5. `app_lmh_review_server.py` provides the local upload, background processing, status, and review endpoints. The HTML upload interface and the conduit-fill calculator page are in `ui/`.
 
-The repository retains experimental and checkpoint scripts alongside the current pipeline. The commands above name the path used for this demonstration; a filename such as `LOCKED_42of45` is an experiment marker, not a published accuracy claim.
+`scripts/` holds only the current pipeline and its batch helpers. Earlier scoring and review iterations are archived in [`experiments/`](experiments/); they are not used by the pipeline, and a filename such as `LOCKED_42of45` is an experiment marker, not a published accuracy claim.
 
 ## Engineering choices and limits
 

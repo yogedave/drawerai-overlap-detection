@@ -20,13 +20,15 @@ Thumbs.db
 
 # Project-specific local files
 input/
-output/*
-!output/text_crops_all_electrical_normalized/
-output/text_crops_all_electrical_normalized/*
-!output/text_crops_all_electrical_normalized/lmh_upload_process_ui.html
-!output/text_crops_all_electrical_normalized/conduit_calculator.html
+output/
 storage/lmh_uploads/
 storage/lmh_jobs/
 backups/
 scratch/
 .vscode/
+
+# Editor / assistant config
+.idea/
+.claude/
+CLAUDE.md
+AGENTS.md

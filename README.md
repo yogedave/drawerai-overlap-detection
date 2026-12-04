@@ -6,12 +6,13 @@ This is the **readability and overlap** workflow. It is separate from the YOLO s
 
 ## Try the synthetic drawing
 
-[`examples/demo_synthetic_drawing.pdf`](examples/demo_synthetic_drawing.pdf) contains invented labels, deliberately overlapping text, and drawn obstructions. It is not a client drawing or an electrical design. From the repository root:
+[`examples/generate_demo_pdf.py`](examples/generate_demo_pdf.py) creates a PDF with invented labels, deliberately overlapping text, and drawn obstructions. It is not a client drawing or an electrical design. From the repository root:
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
+python examples/generate_demo_pdf.py
 python scripts/run_lmh_pipeline_for_pdf.py --pdf examples/demo_synthetic_drawing.pdf --job-id synthetic_demo
 ```
 
